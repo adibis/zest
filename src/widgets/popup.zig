@@ -117,80 +117,11 @@ pub fn Popup(comptime C: type) type {
             if (!self.is_open) return null;
             if (win.width == 0 or win.height == 0) return null;
 
-            const want_w: u16 = dimToCells(self.width, win.width);
-            const want_h: u16 = dimToCells(self.height, win.height);
-            // Clamp to parent. Minimum 3 cells per axis so border +
-            // body always have at least one inner cell; below that
-            // we treat it as "no room" and skip.
-            const w: u16 = @min(want_w, win.width);
-            const h: u16 = @min(want_h, win.height);
-            if (w < 3 or h < 3) return null;
-
-            const x_off: u16 = (win.width  - w) / 2;
-            const y_off: u16 = (win.height - h) / 2;
-
-            // Backdrop dim — paint every parent cell that isn't
-            // inside the popup's outer rect. Doing this before
-            // carving the inner window means the popup's own border
-            // and body overwrite the backdrop cleanly.
-            if (self.backdrop_style) |bs| {
-                const backdrop = theme.resolve(bs);
-                var y: u16 = 0;
-                while (y < win.height) : (y += 1) {
-                    var x: u16 = 0;
-                    while (x < win.width) : (x += 1) {
-                        const in_popup = x >= x_off and x < x_off + w
-                            and y >= y_off and y < y_off + h;
-                        if (in_popup) continue;
-                        win.writeCell(x, y, .{
-                            .char  = .{ .grapheme = " ", .width = 1 },
-                            .style = backdrop,
-                        });
-                    }
-                }
-            }
-
-            const inner = win.child(.{
-                .x_off  = x_off,
-                .y_off  = y_off,
-                .width  = w,
-                .height = h,
-                .border = .{ .where = .all, .style = theme.resolve(self.border_style) },
-            });
+            const rect = computeRect(self.width, self.height, win) orelse return null;
+            paintBackdrop(win, rect, self.backdrop_style, theme, C);
+            const inner = carveInner(win, rect, self.border_style, self.body_style, theme, C);
             if (inner.width == 0 or inner.height == 0) return inner;
-
-            inner.fill(.{
-                .char  = .{ .grapheme = " ", .width = 1 },
-                .style = theme.resolve(self.body_style),
-            });
-
-            if (self.title.len == 0) return inner;
-            if (std.debug.runtime_safety) {
-                for (self.title) |b| std.debug.assert(b < 0x80);
-            }
-            // Paint the title row first so title_style.bg spans the
-            // full width, then write the title text on top. The
-            // returned body window starts one row below the title.
-            const title_resolved = theme.resolve(self.title_style);
-            paint.fillRow(inner, 0, title_resolved);
-            const title_w: u16 = @intCast(@min(self.title.len, @as(usize, inner.width)));
-            const title_x: u16 = (inner.width - title_w) / 2;
-            var ti: usize = 0;
-            while (ti < title_w) : (ti += 1) {
-                inner.writeCell(title_x + @as(u16, @intCast(ti)), 0, .{
-                    .char  = .{ .grapheme = self.title[ti .. ti + 1], .width = 1 },
-                    .style = title_resolved,
-                });
-            }
-
-            if (inner.height == 1) {
-                // Title takes the whole inner area — no room for a
-                // body. Return null so the caller's `orelse return`
-                // pattern skips content rendering, matching the
-                // "not enough room" branch at the top of draw().
-                return null;
-            }
-            return inner.child(.{ .y_off = 1, .height = inner.height - 1 });
+            return drawTitleAndBody(inner, self.title, self.title_style, theme, C);
         }
     };
 }
@@ -200,6 +131,114 @@ fn dimToCells(d: Dim, parent: u16) u16 {
         .fixed   => |c| c,
         .percent => |p| @intCast((@as(u32, parent) * @as(u32, p)) / 100),
     };
+}
+
+/// Popup's outer footprint inside its parent — the region the
+/// border + body + optional title occupy. Returns `null` when
+/// there isn't room for a 3×3 minimum (border + at least one
+/// inner cell on each axis).
+const Rect = struct { x: u16, y: u16, w: u16, h: u16 };
+
+fn computeRect(width: Dim, height: Dim, win: vaxis.Window) ?Rect {
+    const want_w: u16 = dimToCells(width, win.width);
+    const want_h: u16 = dimToCells(height, win.height);
+    // Clamp to parent. Minimum 3 cells per axis so border + body
+    // always have at least one inner cell; below that we treat it
+    // as "no room" and skip.
+    const w: u16 = @min(want_w, win.width);
+    const h: u16 = @min(want_h, win.height);
+    if (w < 3 or h < 3) return null;
+    return .{
+        .x = (win.width  - w) / 2,
+        .y = (win.height - h) / 2,
+        .w = w,
+        .h = h,
+    };
+}
+
+/// Paint every parent cell outside `rect` with `backdrop_style`.
+/// No-op when the caller didn't supply a backdrop style.
+fn paintBackdrop(
+    win: vaxis.Window,
+    rect: Rect,
+    backdrop_style: anytype,
+    theme: anytype,
+    comptime C: type,
+) void {
+    _ = C;
+    const bs = backdrop_style orelse return;
+    const backdrop = theme.resolve(bs);
+    var y: u16 = 0;
+    while (y < win.height) : (y += 1) {
+        var x: u16 = 0;
+        while (x < win.width) : (x += 1) {
+            const in_popup = x >= rect.x and x < rect.x + rect.w
+                and y >= rect.y and y < rect.y + rect.h;
+            if (in_popup) continue;
+            win.writeCell(x, y, .{
+                .char  = .{ .grapheme = " ", .width = 1 },
+                .style = backdrop,
+            });
+        }
+    }
+}
+
+/// Carve the popup's inner window inside the outer rect, with a
+/// border on every side and the body-style fill inside.
+fn carveInner(
+    win: vaxis.Window,
+    rect: Rect,
+    border_style: anytype,
+    body_style: anytype,
+    theme: anytype,
+    comptime C: type,
+) vaxis.Window {
+    _ = C;
+    const inner = win.child(.{
+        .x_off  = rect.x,
+        .y_off  = rect.y,
+        .width  = rect.w,
+        .height = rect.h,
+        .border = .{ .where = .all, .style = theme.resolve(border_style) },
+    });
+    if (inner.width == 0 or inner.height == 0) return inner;
+    inner.fill(.{
+        .char  = .{ .grapheme = " ", .width = 1 },
+        .style = theme.resolve(body_style),
+    });
+    return inner;
+}
+
+/// Optionally paint the title row on `inner` (banded bg + centred
+/// text) and return the body window callers render into. Returns
+/// `null` when a title is set but there's no room below it.
+fn drawTitleAndBody(
+    inner: vaxis.Window,
+    title: []const u8,
+    title_style: anytype,
+    theme: anytype,
+    comptime C: type,
+) ?vaxis.Window {
+    _ = C;
+    if (title.len == 0) return inner;
+    if (std.debug.runtime_safety) {
+        for (title) |b| std.debug.assert(b < 0x80);
+    }
+    // Banded bg first so title_style.bg spans the full width; then
+    // centred title text on top.
+    const title_resolved = theme.resolve(title_style);
+    paint.fillRow(inner, 0, title_resolved);
+    const title_w: u16 = @intCast(@min(title.len, @as(usize, inner.width)));
+    const title_x: u16 = (inner.width - title_w) / 2;
+    var ti: usize = 0;
+    while (ti < title_w) : (ti += 1) {
+        inner.writeCell(title_x + @as(u16, @intCast(ti)), 0, .{
+            .char  = .{ .grapheme = title[ti .. ti + 1], .width = 1 },
+            .style = title_resolved,
+        });
+    }
+    if (inner.height == 1) return null;
+    return inner.child(.{ .y_off = 1, .height = inner.height - 1 });
 }
 
 // --- tests -------------------------------------------------------------------
