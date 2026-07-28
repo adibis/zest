@@ -167,6 +167,10 @@ const style = border.pick(panel.focused);
 
 `ProgressBar(C)`, `Gauge(C)`, `Spinner(C)`, `Sparkline(C)`, and `TitleBar(C)` cover the common terminal-app indicators: determinate progress with optional label overlay, horizontal or vertical level meters with a top-row label, indeterminate loading with 8 built-in frame sets (braille, line, pulse, dots, arc, circle, triangle, block), historical data viz with sub-cell precision, and powerline-style title pills with optional NerdFont caps. All five are generic over a color enum and integrate with `Theme(C)`. `ProgressBar` and `Gauge` share a `subcell` discretisation helper that maps fractions to 1/8 block glyphs (▏▎▍▌▋▊▉ / ▁▂▃▄▅▆▇) with NaN-safe coercion at the boundary.
 
+### Data & Interaction Widgets
+
+`List(C)`, `Table(C)`, `Tab(C)`, and `Popup(C)` cover the app-shell shapes: a virtually-scrolling item list, a typed data grid with sortable-by-caller `Column` descriptors and zebra rows, a horizontal tab strip with an active-tab underline indicator, and a modal popup with an optional banded title and backdrop dim. Each carries selection state on the struct, exposes `handleKey` for uniform j/k/arrow (or Esc/h/l/number) navigation, and integrates with `WidgetTheme(C)` so a single palette threads through every focus-aware widget in the app.
+
 ### Time-Driven Updates
 
 `RunOpts.tick_interval` opts into a `.tick` event posted at a configurable cadence. A small worker on `std.Io.concurrent` posts ticks through the same event queue the terminal uses, so animations (progress, spinners) and polling (filesystem, network) reuse the existing update path. The worker is cancelled and joined before `run()` returns; shutdown latency is bounded by the time `std.Io.sleep` takes to observe cancellation, not by the tick interval itself.
@@ -355,8 +359,9 @@ zig build bench       # run the latency benchmark (ReleaseFast)
 | 3 — Focus System | FocusStack, Tab cycling, domain focus isolation, non-focusable chrome | ✅ Complete |
 | 4 — Core Widgets & Styling | `Text` (with `Anchor` placement), `List(C)`, `Theme(C)` / `Style(C)` / `WidgetTheme(C)`, `ByFocus(T)` / `ByState(E, T)`, Catppuccin presets | ✅ Complete |
 | 5 — Viz Widgets | `ProgressBar(C)`, `Gauge(C)`, `Spinner(C)`, `Sparkline(C)`, `TitleBar(C)`, sub-cell discretisation, `.tick` event + `RunOpts.tick_interval`, `Theme(C).noColor()` | ✅ Complete |
-| 6 — Table & Custom Widgets | `Table(C)` with column sizing, alignment, scroll, zebra stripes; custom widget protocol documented in `docs/custom-widgets.md` with a worked example | ✅ Complete |
-| 7 — Release | Tabbed multi-view demo (`zig build run`, Showcase + Dashboard tabs), benchmark harness (`bench/`, `zig build bench`), `docs/`, v0.1.0 release tag | 🔄 In progress |
+| 6 — Table & Custom Widgets | `Table(C)` with column sizing, alignment, scroll, zebra stripes; `Tab(C)` with active underline and number/arrow navigation; `Popup(C)` with optional title bar and backdrop dim; `core.fillRow` shared row-paint helper; custom widget protocol documented in `docs/custom-widgets.md` with a worked example | ✅ Complete |
+| 7 — Release | Tabbed multi-view demo (`zig build run`, Showcase + Dashboard tabs), benchmark harness (`bench/`, `zig build bench`), `docs/`, v0.1.3 release tag | 🔄 In progress |
+| 8 — Input & Interactivity | Text input widget (cursor, buffer, horizontal scroll), mouse events, scrollable read-only text view | 🔲 Planned |
 
 ---
 
