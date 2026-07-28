@@ -54,10 +54,16 @@ pub fn Tab(comptime C: type) type {
         pub fn handleKey(self: *Self, key: vaxis.Key) void {
             if (self.labels.len == 0) return;
 
-            if (key.codepoint >= '1' and key.codepoint <= '9') {
-                const idx: usize = @intCast(key.codepoint - '1');
-                if (idx < self.labels.len) self.active = idx;
-                return;
+            // Number keys 1..9 jump to that index. Use key.matches so
+            // Ctrl-1 / Alt-1 don't also fire — bare codepoint
+            // comparison ignores modifiers.
+            var digit: u21 = '1';
+            while (digit <= '9') : (digit += 1) {
+                if (key.matches(digit, .{})) {
+                    const idx: usize = @intCast(digit - '1');
+                    if (idx < self.labels.len) self.active = idx;
+                    return;
+                }
             }
 
             const is_next = key.matches('l', .{}) or key.matches(vaxis.Key.right, .{});
@@ -350,6 +356,17 @@ test "Tab.handleKey: prev / next wrap at the edges" {
     try std.testing.expectEqual(@as(usize, 1), t.active);
     const l: vaxis.Key = .{ .codepoint = 'l' };
     t.handleKey(l);
+    try std.testing.expectEqual(@as(usize, 0), t.active);
+}
+
+test "Tab.handleKey: number key with modifier is ignored" {
+    const labels = [_][]const u8{ "A", "B", "C" };
+    var t: Tab(Color) = .{ .labels = &labels };
+    // Ctrl-2 should NOT jump to tab index 1 — number-key branch must
+    // check modifiers so terminal shortcuts don't accidentally
+    // trigger tab switches.
+    const ctrl_2: vaxis.Key = .{ .codepoint = '2', .mods = .{ .ctrl = true } };
+    t.handleKey(ctrl_2);
     try std.testing.expectEqual(@as(usize, 0), t.active);
 }
 
