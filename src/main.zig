@@ -225,14 +225,23 @@ fn activeFocus(state: *State) *zest.FocusStack {
 /// Format a fraction in [0,1] as "{N}%" into `buf`. Returns the formatted
 /// slice; the buffer's contents stay stable for the slice's lifetime, so
 /// callers pass a State-owned buffer for frame-spanning use.
+///
+/// NaN is coerced to zero before the clamp — `std.math.clamp` propagates
+/// NaN through IEEE 754 and `@intFromFloat(NaN)` is illegal behavior
+/// (UB in ReleaseFast, panic in ReleaseSafe). The same guard the widget
+/// layer uses in `subcell.Discretise.measure` applies to demo code that
+/// crosses the `f32 → int` boundary.
 fn fmtPct(buf: []u8, fraction: f32) []const u8 {
-    const pct: u32 = @intFromFloat(std.math.clamp(fraction, 0.0, 1.0) * 100.0);
+    const safe = if (std.math.isNan(fraction)) 0.0 else fraction;
+    const pct: u32 = @intFromFloat(std.math.clamp(safe, 0.0, 1.0) * 100.0);
     return std.fmt.bufPrint(buf, "{d}%", .{pct}) catch "";
 }
 
 /// Format a "{prefix}  {N}%" label for the dashboard's gauge headings.
+/// Shares the NaN-safety guard from `fmtPct`.
 fn fmtPctLabel(buf: []u8, prefix: []const u8, fraction: f32) []const u8 {
-    const pct: u32 = @intFromFloat(std.math.clamp(fraction, 0.0, 1.0) * 100.0);
+    const safe = if (std.math.isNan(fraction)) 0.0 else fraction;
+    const pct: u32 = @intFromFloat(std.math.clamp(safe, 0.0, 1.0) * 100.0);
     return std.fmt.bufPrint(buf, "{s}  {d}%", .{ prefix, pct }) catch "";
 }
 
