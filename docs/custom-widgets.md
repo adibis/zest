@@ -66,9 +66,12 @@ pub fn draw(
     self: Self,            // or *Self if draw mutates state
     win: vaxis.Window,     // always first
     primary_data: ...,     // optional, widget-specific
+    focused: bool,         // optional, only if focused styling matters
     theme: Theme(C),       // always last (or last before opts)
     opts: WidgetOpts,      // optional, for variants
-) void
+) ReturnType              // usually void; ?vaxis.Window / bool are allowed
+                          // when the widget owns overlay chrome or is
+                          // modal (see below).
 ```
 
 Conventions:
@@ -79,6 +82,12 @@ Conventions:
 - **Primary data is positional.** `ProgressBar` takes `fraction: f32`,
   `Sparkline` takes `values: []const f32`, `Table` takes `rows`. If
   the widget has no primary data, omit the parameter.
+- **`focused: bool` is positional when it applies.** `List(C)` and
+  `Table(C)` both take a `focused: bool` between the primary data
+  and the theme so the widget can pick the right variant from a
+  `WidgetTheme(C).selected` `ByFocus` pair. Widgets that don't
+  render focus-aware chrome (`ProgressBar`, `Gauge`, `Sparkline`,
+  `Spinner`, `TitleBar`) omit the parameter.
 - **Theme last.** The active `Theme(C)` resolves `Style(C)` into the
   concrete `vaxis.Cell.Style` the widget writes.
 - **Opts trailing.** A trailing `opts: WidgetOpts` struct is the
@@ -88,6 +97,11 @@ Conventions:
 - **`*Self` only when needed.** `self: Self` (const) is the default;
   use `*Self` when the widget mutates state during draw (`Table`
   adjusts `scroll_offset`, for example).
+- **Return type is usually `void`, but widgets that render *chrome
+  around caller content* return `?vaxis.Window`** — the inner body
+  window the caller draws into, or `null` when there isn't room.
+  `Popup(C).draw` is the canonical example; a future `Scrollable(C)`
+  or `Bordered(C)` wrapper would follow the same shape.
 
 Every widget opens with a zero-size guard:
 
@@ -104,12 +118,22 @@ widget having to defend against it downstream.
 ## `handleKey` signature
 
 ```zig
-pub fn handleKey(self: *Self, key: vaxis.Key, ...trailing args...) void
+pub fn handleKey(self: *Self, key: vaxis.Key, ...trailing args...) ReturnType
+// ReturnType is usually `void`; modal widgets return `bool`.
 ```
 
 - Takes `*Self` — key handling almost always mutates state.
-- Returns `void`. Apps route keys themselves; the widget reports
-  state changes through its public fields, not a return value.
+- **Return `void` by default.** Apps route keys themselves; the
+  widget reports state changes through its public fields, not a
+  return value. `List` and `Table` both follow this shape.
+- **Return `bool` for modal widgets.** A modal widget (Popup being
+  the canonical example) is one that, when active, must consume
+  input the caller was going to route elsewhere. Returning `true`
+  from `handleKey` tells the caller "I consumed this key; skip your
+  own routing." Returning `false` means "not mine — carry on." Only
+  widgets that gate the app's input flow should return `bool`;
+  ordinary interactive widgets return `void` and let the app
+  short-circuit based on the active-domain focus stamping instead.
 - Trailing args are widget-specific. `List(C).handleKey(key,
   item_count)` and `Table(C).handleKey(key, row_count)` both take the
   data length so the cursor can clamp without the widget having to
