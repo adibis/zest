@@ -105,7 +105,14 @@ const scenarios = [_]Scenario{
 
 fn percentile(sorted: []const u64, frac: f32) u64 {
     if (sorted.len == 0) return 0;
-    const idx_f: f32 = frac * @as(f32, @floatFromInt(sorted.len - 1));
+    // Guard NaN and out-of-range fractions before the cast. Inputs
+    // are constants today so the clamp is defensive, but the same
+    // pattern the framework enforces at every f32 → int boundary
+    // applies here — future scenarios or CLI args could feed a
+    // bad value through.
+    const safe = if (std.math.isNan(frac)) 0.0 else frac;
+    const clamped = std.math.clamp(safe, 0.0, 1.0);
+    const idx_f: f32 = clamped * @as(f32, @floatFromInt(sorted.len - 1));
     const idx: usize = @intFromFloat(idx_f);
     return sorted[idx];
 }
