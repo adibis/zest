@@ -28,6 +28,7 @@ const std = @import("std");
 const vaxis = @import("vaxis");
 const theme_mod = @import("../core/theme.zig");
 const size_mod  = @import("../layout/size.zig");
+const paint     = @import("../core/paint.zig");
 const Style       = theme_mod.Style;
 const Theme       = theme_mod.Theme;
 const WidgetTheme = theme_mod.WidgetTheme;
@@ -134,15 +135,7 @@ pub fn Table(comptime C: type) type {
             // so the header_style.bg shows uniformly across the row,
             // not just on the cells that happen to carry text. Header
             // text writes on top of this fill.
-            {
-                var col: u16 = 0;
-                while (col < win.width) : (col += 1) {
-                    win.writeCell(col, 0, .{
-                        .char  = .{ .grapheme = " ", .width = 1 },
-                        .style = header_resolved,
-                    });
-                }
-            }
+            paint.fillRow(win, 0, header_resolved);
             var hx: u16 = 0;
             for (self.columns, 0..) |col, i| {
                 renderCell(win, hx, 0, widths[i], col.header, col.alignment, header_resolved);
@@ -195,13 +188,7 @@ pub fn Table(comptime C: type) type {
                     cell_resolved;
                 const needs_bg_paint = is_selected or (is_alt and alt_resolved != null);
                 if (needs_bg_paint) {
-                    var col: u16 = 0;
-                    while (col < win.width) : (col += 1) {
-                        win.writeCell(col, y, .{
-                            .char  = .{ .grapheme = " ", .width = 1 },
-                            .style = row_style,
-                        });
-                    }
+                    paint.fillRow(win, y, row_style);
                 }
                 var x: u16 = 0;
                 for (self.columns, 0..) |col, i| {

@@ -13,6 +13,7 @@ pub const RunOpts = @import("core/app.zig").RunOpts;
 pub const FrameArena = @import("core/memory.zig").FrameArena;
 
 pub const Anchor = @import("core/anchor.zig").Anchor;
+pub const fillRow = @import("core/paint.zig").fillRow;
 pub const Horizontal = @import("core/anchor.zig").Horizontal;
 pub const Vertical   = @import("core/anchor.zig").Vertical;
 
@@ -70,6 +71,7 @@ test {
     // run when you execute `zig build test` against the root module.
     _ = @import("core/memory.zig");
     _ = @import("core/anchor.zig");
+    _ = @import("core/paint.zig");
     _ = @import("core/app.zig");
     _ = @import("layout/rect.zig");
     _ = @import("layout/size.zig");

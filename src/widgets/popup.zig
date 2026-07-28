@@ -39,6 +39,7 @@
 const std = @import("std");
 const vaxis = @import("vaxis");
 const theme_mod = @import("../core/theme.zig");
+const paint     = @import("../core/paint.zig");
 const Style = theme_mod.Style;
 const Theme = theme_mod.Theme;
 
@@ -171,13 +172,7 @@ pub fn Popup(comptime C: type) type {
             // full width, then write the title text on top. The
             // returned body window starts one row below the title.
             const title_resolved = theme.resolve(self.title_style);
-            var col: u16 = 0;
-            while (col < inner.width) : (col += 1) {
-                inner.writeCell(col, 0, .{
-                    .char  = .{ .grapheme = " ", .width = 1 },
-                    .style = title_resolved,
-                });
-            }
+            paint.fillRow(inner, 0, title_resolved);
             const title_w: u16 = @intCast(@min(self.title.len, @as(usize, inner.width)));
             const title_x: u16 = (inner.width - title_w) / 2;
             var ti: usize = 0;
