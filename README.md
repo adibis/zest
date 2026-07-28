@@ -367,13 +367,13 @@ zig build bench       # run the latency benchmark (ReleaseFast)
 
 ## Performance Targets
 
-| Metric | Target | Latest (M-series, ReleaseFast) |
+| Metric | Target | Latest (M-series, ReleaseFast unless noted) |
 |---|---|---|
-| Resident Set Size (RSS) | < 12 MB | *not yet measured* |
+| Resident Set Size (RSS) | < 12 MB | *run `/usr/bin/time -l ./zig-out/bin/zest` in a terminal — needs a TTY* |
 | Frame layout latency (p99) | < 150 µs | 1.9 µs (`panelsFromState`, demo-shaped layout) |
-| Release binary size | < 4 MB | *not yet measured* |
+| Release binary size | < 4 MB | 442 KB (ReleaseSmall, macOS aarch64, `zig build -Doptimize=ReleaseSmall`) |
 
-Frame latency is measured by the benchmark harness (`zig build bench`); add a scenario to `bench/main.zig` to track another hot path. RSS and binary size are spot-checked against the demo binary built with `ReleaseSmall`.
+Frame latency is measured by the benchmark harness (`zig build bench`); add a scenario to `bench/main.zig` to track another hot path. Binary size is `stat` on the built demo. RSS spot-check needs the app running under a real TTY, so it stays a manual step; the target is that a headless start-and-quit stays under 12 MB.
 
 ---
 
