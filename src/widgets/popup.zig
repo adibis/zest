@@ -189,10 +189,11 @@ pub fn Popup(comptime C: type) type {
             }
 
             if (inner.height == 1) {
-                // No room below the title — return a zero-height
-                // body so the caller's loops are safe but render
-                // nothing.
-                return inner.child(.{ .y_off = 1, .height = 0 });
+                // Title takes the whole inner area — no room for a
+                // body. Return null so the caller's `orelse return`
+                // pattern skips content rendering, matching the
+                // "not enough room" branch at the top of draw().
+                return null;
             }
             return inner.child(.{ .y_off = 1, .height = inner.height - 1 });
         }
@@ -380,6 +381,25 @@ test "Popup.draw: empty title returns the full inner area as body" {
     // 60%/60% of 20x10 → 12x6 outer → 10x4 inner with no title.
     try std.testing.expectEqual(@as(u16, 10), body.width);
     try std.testing.expectEqual(@as(u16, 4),  body.height);
+}
+
+test "Popup.draw: title set on a 1-row-inner popup returns null (no body)" {
+    var screen = try vaxis.Screen.init(std.testing.allocator, .{
+        .rows = 3, .cols = 12, .x_pixel = 0, .y_pixel = 0,
+    });
+    defer screen.deinit(std.testing.allocator);
+    const win = makeWin(&screen, 12, 3);
+    // 12x3 parent → popup outer 12x3 (100% clamps to parent) →
+    // inner is 10x1 after the border inset. With a title set the
+    // title fills the row and there's no body left; returning null
+    // lets the caller's `orelse return` pattern skip content.
+    const p: Popup(Color) = .{
+        .is_open = true,
+        .width   = .{ .percent = 100 },
+        .height  = .{ .percent = 100 },
+        .title   = "X",
+    };
+    try std.testing.expectEqual(@as(?vaxis.Window, null), p.draw(win, catppuccin_mocha));
 }
 
 test "Popup.draw: title set, body window shrinks by one row" {
