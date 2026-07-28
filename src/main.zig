@@ -102,7 +102,39 @@ const tabs_h:   u16 = 2;
 const footer_h: u16 = 1;
 const chrome_h: u16 = header_h + tabs_h + footer_h;
 
-const tab_labels = [_][]const u8{ "Showcase", "Dashboard" };
+/// Per-tab dispatch. Adding a tab is one new entry here plus its
+/// three functions — the three switch-on-`state.tab.active` sites
+/// (activeFocus, draw, update) are all driven from this table,
+/// so a fifth or sixth tab is a one-place edit.
+const TabSpec = struct {
+    label:       []const u8,
+    activeFocus: *const fn (*State) *zest.FocusStack,
+    draw:        *const fn (*State, vaxis.Window, zest.DefaultTheme) void,
+    update:      *const fn (*State, vaxis.Key) zest.UpdateResult,
+};
+
+const tabs = [_]TabSpec{
+    .{
+        .label       = "Showcase",
+        .activeFocus = showcaseActiveFocus,
+        .draw        = drawShowcaseTab,
+        .update      = updateShowcaseTab,
+    },
+    .{
+        .label       = "Dashboard",
+        .activeFocus = dashboardActiveFocus,
+        .draw        = drawDashboardTab,
+        .update      = updateDashboardTab,
+    },
+};
+
+// Labels the Tab widget consumes — derived from `tabs` at comptime
+// so the strip and the dispatch table can never fall out of sync.
+const tab_labels = blk: {
+    var arr: [tabs.len][]const u8 = undefined;
+    for (tabs, 0..) |t, i| arr[i] = t.label;
+    break :blk arr;
+};
 
 // Mock peak network throughput (KB/s) the 0..1 fractions in
 // dashboard.net_history map onto. Adjust when swapping in real
@@ -234,10 +266,15 @@ const State = struct {
 };
 
 fn activeFocus(state: *State) *zest.FocusStack {
-    return switch (state.tab.active) {
-        1 => zest.Layout.focusStateActiveFocus(dashboard_layout, &state.dashboard_focus),
-        else => zest.Layout.focusStateActiveFocus(showcase_layout, &state.focus),
-    };
+    return tabs[state.tab.active].activeFocus(state);
+}
+
+fn showcaseActiveFocus(state: *State) *zest.FocusStack {
+    return zest.Layout.focusStateActiveFocus(showcase_layout, &state.focus);
+}
+
+fn dashboardActiveFocus(state: *State) *zest.FocusStack {
+    return zest.Layout.focusStateActiveFocus(dashboard_layout, &state.dashboard_focus);
 }
 
 /// Format a fraction in [0,1] as "{N}%" into `buf`. Returns the formatted
@@ -662,12 +699,9 @@ fn draw(state: *State, win: vaxis.Window) void {
     // Tab strip
     state.tab.draw(tabs_win, theme);
 
-    // Active tab content
-    switch (state.tab.active) {
-        0 => drawShowcaseTab(state, content_win, theme),
-        1 => drawDashboardTab(state, content_win, theme),
-        else => {},
-    }
+    // Active tab content — dispatch through the `tabs` table so
+    // adding a tab is one entry, not three edits.
+    tabs[state.tab.active].draw(state, content_win, theme);
 
     // Footer: spinner glyph at col 0, keybindings hint two cols over.
     state.spinner.draw(footer_win, theme);
@@ -847,12 +881,8 @@ fn update(state: *State, event: zest.Event, alloc: std.mem.Allocator) zest.Updat
                 return .redraw;
             }
 
-            // Per-tab content routing.
-            switch (state.tab.active) {
-                0 => return updateShowcaseTab(state, key),
-                1 => return updateDashboardTab(state, key),
-                else => return .idle,
-            }
+            // Per-tab content routing — same dispatch as draw.
+            return tabs[state.tab.active].update(state, key);
         },
         .winsize, .focus_changed => return .redraw,
         .color_scheme => |cs| {
