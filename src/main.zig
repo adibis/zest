@@ -131,6 +131,24 @@ const process_columns = [_]zest.TableColumn(zest.Color){
     .{ .header = "MEM",   .size = .{ .fixed = 8 },    .alignment = .right },
 };
 
+/// Shared table chrome the demo's two tables both consume — a
+/// banded header (color_3 on color_8), a plain body row on
+/// terminal-default bg, and a subtle zebra stripe on odd rows
+/// (elevated color_0 surface). Selection highlight comes from
+/// `zest.mocha_widget`, so the focused-row visual matches
+/// whatever the sidebar list is doing at the same time. Only
+/// `.columns` and per-instance state (`selected`, `scroll_offset`)
+/// vary between the two call sites.
+fn mochaTableChrome(columns: []const zest.TableColumn(zest.Color)) zest.Table(zest.Color) {
+    return .{
+        .columns        = columns,
+        .header_style   = .{ .fg = .color_3, .bg = .color_8, .text = .{ .bold = true } },
+        .cell_style     = .{ .fg = .color_7 },
+        .alt_cell_style = .{ .fg = .color_7, .bg = .color_0 },
+        .widget_theme   = zest.mocha_widget,
+    };
+}
+
 const files_items = [_][]const u8{
     "src/main.zig",
     "src/core/app.zig",
@@ -943,17 +961,10 @@ pub fn main(init: std.process.Init) !void {
         .progress_text_buf = undefined,
         .gauge_text_buf    = undefined,
         .showcase_label_bufs = undefined,
-        .showcase_table      = .{
-            .columns        = &showcase_table_columns,
-            // Header sits on its own banded background so the column
-            // titles read as a separate strip from the data rows.
-            .header_style   = .{ .fg = .color_3, .bg = .color_8, .text = .{ .bold = true } },
-            .cell_style     = .{ .fg = .color_7 },
-            // Subtle zebra stripe — odd rows pick up the elevated
-            // surface bg so adjacent rows are easy to scan.
-            .alt_cell_style = .{ .fg = .color_7, .bg = .color_0 },
-            .widget_theme   = zest.mocha_widget,
-            .selected       = 1,
+        .showcase_table      = blk: {
+            var t = mochaTableChrome(&showcase_table_columns);
+            t.selected = 1;
+            break :blk t;
         },
         .tick_counter      = 0,
         .tab               = .{
@@ -962,13 +973,7 @@ pub fn main(init: std.process.Init) !void {
             .inactive_style = .{ .fg = .color_8 },
         },
         .dashboard_focus   = zest.Layout.focusStateInit(dashboard_layout),
-        .dashboard_table   = .{
-            .columns        = &process_columns,
-            .header_style   = .{ .fg = .color_3, .bg = .color_8, .text = .{ .bold = true } },
-            .cell_style     = .{ .fg = .color_7 },
-            .alt_cell_style = .{ .fg = .color_7, .bg = .color_0 },
-            .widget_theme   = zest.mocha_widget,
-        },
+        .dashboard_table   = mochaTableChrome(&process_columns),
         .cpu_fraction      = 0.0,
         .ram_fraction      = 0.0,
         .net_history       = .{0.0} ** 80,
