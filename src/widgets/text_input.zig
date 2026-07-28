@@ -1,0 +1,251 @@
+//! Single-line text input.
+//!
+//! TextInput(comptime C, comptime max_len) renders a single row
+//! of editable text with a visible cursor block. The buffer is a
+//! comptime-sized `[max_len]u8` on the widget itself — no
+//! allocator involvement, and apps that want unbounded input back
+//! the widget with an ArrayList and copy in.
+//!
+//! Rendering conventions (this commit): visible slice of the buffer
+//! left-aligned on row 0 of the caller's window, cursor block on
+//! the current insert position, empty cells beyond the buffer stay
+//! at the widget's `style`. Horizontal scroll (so a cursor past the
+//! window's right edge shifts the visible slice left), placeholder
+//! text, and handleKey routing land in subsequent commits.
+//!
+//! ASCII-only. Debug builds assert every buffer byte is < 0x80.
+//! Multibyte UTF-8 is explicitly out of scope for v1 — same policy
+//! Table, Popup, and TitleBar carry. A future release will grow a
+//! `TextInputUnicode(C)` widget when grapheme cursors, IME, and
+//! composed characters are worth the design cost.
+
+const std = @import("std");
+const vaxis = @import("vaxis");
+const theme_mod = @import("../core/theme.zig");
+const Style = theme_mod.Style;
+const Theme = theme_mod.Theme;
+
+pub fn TextInput(comptime C: type, comptime max_len: usize) type {
+    return struct {
+        /// Backing storage. `len` marks the used prefix; bytes past
+        /// `len` are unspecified.
+        buffer: [max_len]u8 = [_]u8{0} ** max_len,
+        /// Number of used bytes in `buffer`.
+        len:    usize = 0,
+        /// Insert position — where the next character lands.
+        /// Always in `[0, len]`. When equal to `len`, the cursor
+        /// sits one past the last character (append mode).
+        cursor: usize = 0,
+
+        /// Style for the visible text cells (fg + optional bg).
+        style: Style(C) = .{},
+
+        const Self = @This();
+
+        /// Return the currently-entered text.
+        pub fn value(self: *const Self) []const u8 {
+            return self.buffer[0..self.len];
+        }
+
+        /// Reset the widget to empty. Cursor returns to position 0.
+        pub fn clear(self: *Self) void {
+            self.len = 0;
+            self.cursor = 0;
+        }
+
+        /// Render the input on row 0 of `win`. Text extends
+        /// left-aligned from column 0; the cursor sits on the
+        /// current insert position in reverse-video so it reads on
+        /// any terminal regardless of cursor-visibility settings.
+        /// Bytes past the visible width are clipped silently;
+        /// horizontal scroll to keep the cursor in view lands in
+        /// a subsequent commit.
+        pub fn draw(self: Self, win: vaxis.Window, theme: Theme(C)) void {
+            if (win.width == 0 or win.height == 0) return;
+            if (std.debug.runtime_safety) {
+                for (self.buffer[0..self.len]) |b| std.debug.assert(b < 0x80);
+            }
+
+            const resolved = theme.resolve(self.style);
+            // Cursor cell uses reverse-video composed on top of the
+            // widget's own style. Works on every terminal — no
+            // cursor-visibility toggling needed, and the reverse
+            // attribute swaps fg/bg using the terminal's own
+            // colours so any theme's contrast is preserved.
+            var cursor_style = self.style;
+            cursor_style.text.reverse = true;
+            const cursor_resolved = theme.resolve(cursor_style);
+
+            var col: u16 = 0;
+            while (col < win.width) : (col += 1) {
+                const i: usize = col;
+                const is_cursor = i == self.cursor;
+                const has_char  = i < self.len;
+                const glyph: []const u8 = if (has_char)
+                    self.buffer[i .. i + 1]
+                else
+                    " ";
+                win.writeCell(col, 0, .{
+                    .char  = .{ .grapheme = glyph, .width = 1 },
+                    .style = if (is_cursor) cursor_resolved else resolved,
+                });
+            }
+        }
+    };
+}
+
+// --- tests -------------------------------------------------------------------
+
+const Color = theme_mod.Color;
+const catppuccin_mocha = theme_mod.catppuccin_mocha;
+
+fn makeWin(screen: *vaxis.Screen, w: u16, h: u16) vaxis.Window {
+    return .{
+        .x_off = 0, .y_off = 0, .parent_x_off = 0, .parent_y_off = 0,
+        .width = w, .height = h, .screen = screen,
+    };
+}
+
+test "TextInput: default state is empty with cursor at 0" {
+    const t: TextInput(Color, 32) = .{};
+    try std.testing.expectEqual(@as(usize, 0), t.len);
+    try std.testing.expectEqual(@as(usize, 0), t.cursor);
+    try std.testing.expectEqualStrings("", t.value());
+}
+
+test "TextInput.value: returns the used prefix of the buffer" {
+    var t: TextInput(Color, 16) = .{};
+    @memcpy(t.buffer[0..4], "test");
+    t.len = 4;
+    try std.testing.expectEqualStrings("test", t.value());
+}
+
+test "TextInput.clear: resets length and cursor" {
+    var t: TextInput(Color, 16) = .{};
+    @memcpy(t.buffer[0..3], "abc");
+    t.len = 3;
+    t.cursor = 3;
+    t.clear();
+    try std.testing.expectEqual(@as(usize, 0), t.len);
+    try std.testing.expectEqual(@as(usize, 0), t.cursor);
+}
+
+test "TextInput.draw: empty input renders blank cells with cursor at 0" {
+    var screen = try vaxis.Screen.init(std.testing.allocator, .{
+        .rows = 1, .cols = 5, .x_pixel = 0, .y_pixel = 0,
+    });
+    defer screen.deinit(std.testing.allocator);
+    const win = makeWin(&screen, 5, 1);
+    const t: TextInput(Color, 16) = .{};
+    t.draw(win, catppuccin_mocha);
+    var col: u16 = 0;
+    while (col < 5) : (col += 1) {
+        try std.testing.expectEqualStrings(" ", screen.readCell(col, 0).?.char.grapheme);
+    }
+}
+
+test "TextInput.draw: buffer text renders one column per byte" {
+    var screen = try vaxis.Screen.init(std.testing.allocator, .{
+        .rows = 1, .cols = 8, .x_pixel = 0, .y_pixel = 0,
+    });
+    defer screen.deinit(std.testing.allocator);
+    const win = makeWin(&screen, 8, 1);
+    var t: TextInput(Color, 16) = .{};
+    @memcpy(t.buffer[0..5], "hello");
+    t.len = 5;
+    t.cursor = 5;
+    t.draw(win, catppuccin_mocha);
+    try std.testing.expectEqualStrings("h", screen.readCell(0, 0).?.char.grapheme);
+    try std.testing.expectEqualStrings("e", screen.readCell(1, 0).?.char.grapheme);
+    try std.testing.expectEqualStrings("l", screen.readCell(2, 0).?.char.grapheme);
+    try std.testing.expectEqualStrings("l", screen.readCell(3, 0).?.char.grapheme);
+    try std.testing.expectEqualStrings("o", screen.readCell(4, 0).?.char.grapheme);
+    try std.testing.expectEqualStrings(" ", screen.readCell(5, 0).?.char.grapheme);
+}
+
+test "TextInput.draw: cursor cell is reverse-video" {
+    var screen = try vaxis.Screen.init(std.testing.allocator, .{
+        .rows = 1, .cols = 8, .x_pixel = 0, .y_pixel = 0,
+    });
+    defer screen.deinit(std.testing.allocator);
+    const win = makeWin(&screen, 8, 1);
+    var t: TextInput(Color, 16) = .{};
+    @memcpy(t.buffer[0..3], "abc");
+    t.len = 3;
+    t.cursor = 1;
+    t.draw(win, catppuccin_mocha);
+    // Cursor sits on 'b' at col 1 — that cell carries reverse.
+    try std.testing.expect(screen.readCell(1, 0).?.style.reverse);
+    // Cells before and after are not reversed.
+    try std.testing.expect(!screen.readCell(0, 0).?.style.reverse);
+    try std.testing.expect(!screen.readCell(2, 0).?.style.reverse);
+}
+
+test "TextInput.draw: cursor past text (append position) still renders" {
+    var screen = try vaxis.Screen.init(std.testing.allocator, .{
+        .rows = 1, .cols = 8, .x_pixel = 0, .y_pixel = 0,
+    });
+    defer screen.deinit(std.testing.allocator);
+    const win = makeWin(&screen, 8, 1);
+    var t: TextInput(Color, 16) = .{};
+    @memcpy(t.buffer[0..2], "hi");
+    t.len = 2;
+    t.cursor = 2;
+    t.draw(win, catppuccin_mocha);
+    // Cursor cell (col 2) is a space in reverse.
+    try std.testing.expectEqualStrings(" ", screen.readCell(2, 0).?.char.grapheme);
+    try std.testing.expect(screen.readCell(2, 0).?.style.reverse);
+}
+
+test "TextInput.draw: style fg applies to non-cursor cells" {
+    var screen = try vaxis.Screen.init(std.testing.allocator, .{
+        .rows = 1, .cols = 4, .x_pixel = 0, .y_pixel = 0,
+    });
+    defer screen.deinit(std.testing.allocator);
+    const win = makeWin(&screen, 4, 1);
+    var t: TextInput(Color, 16) = .{
+        .style = .{ .fg = .color_4 },
+    };
+    @memcpy(t.buffer[0..2], "ok");
+    t.len = 2;
+    t.cursor = 2;
+    t.draw(win, catppuccin_mocha);
+    const want_fg = catppuccin_mocha.colors.get(.color_4);
+    try std.testing.expectEqual(want_fg, screen.readCell(0, 0).?.style.fg);
+    try std.testing.expectEqual(want_fg, screen.readCell(1, 0).?.style.fg);
+}
+
+test "TextInput.draw: zero-width window does not panic" {
+    var screen = try vaxis.Screen.init(std.testing.allocator, .{
+        .rows = 1, .cols = 4, .x_pixel = 0, .y_pixel = 0,
+    });
+    defer screen.deinit(std.testing.allocator);
+    const win = makeWin(&screen, 0, 1);
+    const t: TextInput(Color, 16) = .{};
+    t.draw(win, catppuccin_mocha);
+    try std.testing.expectEqualStrings(" ", screen.readCell(0, 0).?.char.grapheme);
+}
+
+test "TextInput(C, N): works with a user-defined color enum" {
+    const AppColor = enum { ink, paper };
+    const app_theme: Theme(AppColor) = .{
+        .colors = std.EnumArray(AppColor, vaxis.Color).init(.{
+            .ink   = .{ .index = 15 },
+            .paper = .{ .index = 0 },
+        }),
+    };
+    var screen = try vaxis.Screen.init(std.testing.allocator, .{
+        .rows = 1, .cols = 4, .x_pixel = 0, .y_pixel = 0,
+    });
+    defer screen.deinit(std.testing.allocator);
+    const win = makeWin(&screen, 4, 1);
+    var t: TextInput(AppColor, 8) = .{
+        .style = .{ .fg = .ink, .bg = .paper },
+    };
+    @memcpy(t.buffer[0..1], "x");
+    t.len = 1;
+    t.cursor = 1;
+    t.draw(win, app_theme);
+    const want_fg: vaxis.Color = .{ .index = 15 };
+    try std.testing.expectEqual(want_fg, screen.readCell(0, 0).?.style.fg);
+}
