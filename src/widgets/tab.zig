@@ -86,12 +86,18 @@ pub fn Tab(comptime C: type) type {
             const active_resolved = theme.resolve(self.active_style);
             const inactive_resolved = theme.resolve(self.inactive_style);
 
+            // Record the active tab's x-range during the strip pass so
+            // the underline pass doesn't have to re-walk the labels.
+            var active_x_start: u16 = 0;
+            var active_x_end:   u16 = 0;
+
             var x: u16 = 0;
             for (self.labels, 0..) |label, i| {
                 if (std.debug.runtime_safety) {
                     for (label) |b| std.debug.assert(b < 0x80);
                 }
                 const style = if (i == self.active) active_resolved else inactive_resolved;
+                if (i == self.active) active_x_start = x;
 
                 if (x >= win.width) break;
                 win.writeCell(x, 0, .{
@@ -117,6 +123,8 @@ pub fn Tab(comptime C: type) type {
                     x += 1;
                 }
 
+                if (i == self.active) active_x_end = x;
+
                 // Inter-tab gap (one space, inactive style) — only
                 // between tabs, not after the last one.
                 if (i + 1 < self.labels.len and x < win.width) {
@@ -132,23 +140,13 @@ pub fn Tab(comptime C: type) type {
             // top 1/8 of its cell, so on row 1 it sits visually
             // immediately below the row-0 label and reads as an
             // attached underline.
-            if (win.height >= 2) {
-                var ux: u16 = 0;
-                for (self.labels, 0..) |label, i| {
-                    const tab_w: u16 = 2 + @as(u16, @intCast(label.len));
-                    if (i == self.active) {
-                        const end: u16 = @min(ux + tab_w, win.width);
-                        var col: u16 = ux;
-                        while (col < end) : (col += 1) {
-                            win.writeCell(col, 1, .{
-                                .char  = .{ .grapheme = "▔", .width = 1 },
-                                .style = active_resolved,
-                            });
-                        }
-                        break;
-                    }
-                    ux += tab_w;
-                    if (i + 1 < self.labels.len) ux += 1;
+            if (win.height >= 2 and active_x_end > active_x_start) {
+                var col: u16 = active_x_start;
+                while (col < active_x_end) : (col += 1) {
+                    win.writeCell(col, 1, .{
+                        .char  = .{ .grapheme = "▔", .width = 1 },
+                        .style = active_resolved,
+                    });
                 }
             }
         }
