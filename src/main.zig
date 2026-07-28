@@ -141,19 +141,30 @@ const tab_labels = blk: {
 // measurements.
 const net_peak_kbps: f32 = 200.0;
 
-// Mock process snapshot for the dashboard tab — name + PID are
-// realistic; CPU / MEM values are picked so the rows sort roughly
-// by CPU descending. Swap for a real /proc reader (Linux) or
-// libproc poll (macOS) when adapting.
-const process_rows = [_][]const []const u8{
-    &.{ "  1234", "zest",         " 18.4%", "  1.2%" },
-    &.{ "  5678", "ghostty",      " 12.1%", "  2.4%" },
-    &.{ "    91", "kernel_task",  "  8.7%", "  0.1%" },
-    &.{ "  2901", "WindowServer", "  6.5%", "  3.2%" },
-    &.{ "  4023", "Slack",        "  3.8%", "  4.8%" },
-    &.{ "  7720", "firefox",      "  2.9%", " 12.4%" },
-    &.{ "    88", "launchd",      "  0.4%", "  0.0%" },
-    &.{ "    93", "syslogd",      "  0.2%", "  0.0%" },
+// Mock process snapshot for the dashboard tab. Typed as a struct
+// so the individual field values are readable at their point of
+// definition — the string-slice-of-slices shape the Table widget
+// consumes at draw time is built via `formatProcessRows`.
+//
+// Swap for a real /proc reader (Linux) or libproc poll (macOS)
+// when adapting; the flatten step then formats real numbers into
+// the same on-screen strings.
+const Process = struct {
+    pid:     u32,
+    name:    []const u8,
+    cpu_pct: f32,
+    mem_pct: f32,
+};
+
+const processes = [_]Process{
+    .{ .pid = 1234, .name = "zest",         .cpu_pct = 18.4, .mem_pct =  1.2 },
+    .{ .pid = 5678, .name = "ghostty",      .cpu_pct = 12.1, .mem_pct =  2.4 },
+    .{ .pid =   91, .name = "kernel_task",  .cpu_pct =  8.7, .mem_pct =  0.1 },
+    .{ .pid = 2901, .name = "WindowServer", .cpu_pct =  6.5, .mem_pct =  3.2 },
+    .{ .pid = 4023, .name = "Slack",        .cpu_pct =  3.8, .mem_pct =  4.8 },
+    .{ .pid = 7720, .name = "firefox",      .cpu_pct =  2.9, .mem_pct = 12.4 },
+    .{ .pid =   88, .name = "launchd",      .cpu_pct =  0.4, .mem_pct =  0.0 },
+    .{ .pid =   93, .name = "syslogd",      .cpu_pct =  0.2, .mem_pct =  0.0 },
 };
 
 const process_columns = [_]zest.TableColumn(zest.Color){
@@ -162,6 +173,28 @@ const process_columns = [_]zest.TableColumn(zest.Color){
     .{ .header = "CPU",   .size = .{ .fixed = 8 },    .alignment = .right },
     .{ .header = "MEM",   .size = .{ .fixed = 8 },    .alignment = .right },
 };
+
+/// Flatten `processes` into the `[]const []const []const u8` shape
+/// `Table.draw` consumes. Cells are formatted into buffers on
+/// `state.process_row_buf` so the returned slices outlive the
+/// frame — same lifetime contract fmtPct's scratch buffer honours.
+///
+/// Written from `draw()` each frame; safe because App.run calls
+/// draw synchronously between events and no second writer exists
+/// in the demo's threading model.
+fn formatProcessRows(state: *State) []const []const []const u8 {
+    for (processes, 0..) |proc, i| {
+        const buf = &state.process_row_buf[i];
+        state.process_row_slices[i] = .{
+            std.fmt.bufPrint(&buf[0], "{d}",  .{proc.pid})     catch "",
+            proc.name,
+            std.fmt.bufPrint(&buf[1], "{d:.1}%", .{proc.cpu_pct}) catch "",
+            std.fmt.bufPrint(&buf[2], "{d:.1}%", .{proc.mem_pct}) catch "",
+        };
+        state.process_rows[i] = &state.process_row_slices[i];
+    }
+    return state.process_rows[0..processes.len];
+}
 
 /// Shared table chrome the demo's two tables both consume — a
 /// banded header (color_3 on color_8), a plain body row on
@@ -248,6 +281,18 @@ const State = struct {
     /// scroll model as the sidebar list; j/k routes here when the
     /// dashboard tab is active.
     dashboard_table:   zest.Table(zest.Color),
+    /// Per-row cell buffers backing the process table's formatted
+    /// numeric fields (PID, CPU%, MEM%). One buffer per row per
+    /// numeric column; `formatProcessRows` writes into these each
+    /// frame from `draw()`.
+    process_row_buf:    [processes.len][3][12]u8,
+    /// Slice-of-slices staging area — `formatProcessRows` fills
+    /// this with per-cell string slices pointing into
+    /// `process_row_buf`, then hands the outer slice to Table.draw.
+    process_row_slices: [processes.len][4][]const u8,
+    /// Outer row-pointer slice consumed by Table. Populated by
+    /// `formatProcessRows`.
+    process_rows:       [processes.len][]const []const u8,
     /// Mock CPU and RAM fractions, walked by .tick.
     cpu_fraction:      f32,
     ram_fraction:      f32,
@@ -806,7 +851,8 @@ fn drawDashboardTab(state: *State, content_win: vaxis.Window, theme: zest.Defaul
 
     drawDashboardOverview(state, p.overview.win, theme);
     drawDashboardNetwork(state, p.network.win, theme);
-    state.dashboard_table.draw(p.processes.win, &process_rows, p.processes.focused, theme);
+    const rows = formatProcessRows(state);
+    state.dashboard_table.draw(p.processes.win, rows, p.processes.focused, theme);
 }
 
 fn drawDashboardOverview(state: *State, win: vaxis.Window, theme: zest.DefaultTheme) void {
@@ -930,7 +976,7 @@ fn update(state: *State, event: zest.Event, alloc: std.mem.Allocator) zest.Updat
 fn updateDashboardTab(state: *State, key: vaxis.Key) zest.UpdateResult {
     switch (key.codepoint) {
         'j', 'k', vaxis.Key.down, vaxis.Key.up => {
-            state.dashboard_table.handleKey(key, process_rows.len);
+            state.dashboard_table.handleKey(key, processes.len);
             return .redraw;
         },
         else => return .idle,
@@ -1003,7 +1049,10 @@ pub fn main(init: std.process.Init) !void {
             .inactive_style = .{ .fg = .color_8 },
         },
         .dashboard_focus   = zest.Layout.focusStateInit(dashboard_layout),
-        .dashboard_table   = mochaTableChrome(&process_columns),
+        .dashboard_table    = mochaTableChrome(&process_columns),
+        .process_row_buf    = undefined,
+        .process_row_slices = undefined,
+        .process_rows       = undefined,
         .cpu_fraction      = 0.0,
         .ram_fraction      = 0.0,
         .net_history       = .{0.0} ** 80,
