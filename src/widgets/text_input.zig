@@ -6,12 +6,20 @@
 //! allocator involvement, and apps that want unbounded input back
 //! the widget with an ArrayList and copy in.
 //!
-//! Rendering conventions (this commit): visible slice of the buffer
-//! left-aligned on row 0 of the caller's window, cursor block on
-//! the current insert position, empty cells beyond the buffer stay
-//! at the widget's `style`. Horizontal scroll (so a cursor past the
-//! window's right edge shifts the visible slice left), placeholder
-//! text, and handleKey routing land in subsequent commits.
+//! Rendering conventions: visible slice of the buffer left-aligned
+//! on row 0 of the caller's window, cursor block on the current
+//! insert position, empty cells beyond the buffer stay at the
+//! widget's `style`. When the buffer is empty and `placeholder`
+//! is non-empty, the placeholder text is shown in
+//! `placeholder_style` — the ghost-text convention every terminal
+//! input widget carries so the user knows what's expected. The
+//! cursor cell is drawn in reverse-video on top of `style` (not
+//! `placeholder_style`) so the cursor stays visually distinct from
+//! the ghost text regardless of the theme.
+//!
+//! Horizontal scroll (so a cursor past the window's right edge
+//! shifts the visible slice left) and handleKey routing land in
+//! subsequent commits.
 //!
 //! ASCII-only. Debug builds assert every buffer byte is < 0x80.
 //! Multibyte UTF-8 is explicitly out of scope for v1 — same policy
@@ -39,6 +47,13 @@ pub fn TextInput(comptime C: type, comptime max_len: usize) type {
 
         /// Style for the visible text cells (fg + optional bg).
         style: Style(C) = .{},
+        /// Optional ghost text shown when `len == 0`. Empty by
+        /// default (no placeholder). One column per byte (ASCII).
+        placeholder: []const u8 = "",
+        /// Style for placeholder ghost cells. Typical recipe is a
+        /// dim fg so the placeholder reads as "not real text yet"
+        /// against the widget's own `style`.
+        placeholder_style: Style(C) = .{},
 
         const Self = @This();
 
@@ -64,9 +79,11 @@ pub fn TextInput(comptime C: type, comptime max_len: usize) type {
             if (win.width == 0 or win.height == 0) return;
             if (std.debug.runtime_safety) {
                 for (self.buffer[0..self.len]) |b| std.debug.assert(b < 0x80);
+                for (self.placeholder) |b| std.debug.assert(b < 0x80);
             }
 
-            const resolved = theme.resolve(self.style);
+            const resolved         = theme.resolve(self.style);
+            const placeholder_res  = theme.resolve(self.placeholder_style);
             // Cursor cell uses reverse-video composed on top of the
             // widget's own style. Works on every terminal — no
             // cursor-visibility toggling needed, and the reverse
@@ -76,18 +93,26 @@ pub fn TextInput(comptime C: type, comptime max_len: usize) type {
             cursor_style.text.reverse = true;
             const cursor_resolved = theme.resolve(cursor_style);
 
+            const show_placeholder = self.len == 0 and self.placeholder.len > 0;
+
             var col: u16 = 0;
             while (col < win.width) : (col += 1) {
                 const i: usize = col;
                 const is_cursor = i == self.cursor;
-                const has_char  = i < self.len;
-                const glyph: []const u8 = if (has_char)
-                    self.buffer[i .. i + 1]
-                else
-                    " ";
+
+                var glyph: []const u8 = " ";
+                var cell_style = resolved;
+                if (i < self.len) {
+                    glyph = self.buffer[i .. i + 1];
+                } else if (show_placeholder and i < self.placeholder.len) {
+                    glyph = self.placeholder[i .. i + 1];
+                    cell_style = placeholder_res;
+                }
+                if (is_cursor) cell_style = cursor_resolved;
+
                 win.writeCell(col, 0, .{
                     .char  = .{ .grapheme = glyph, .width = 1 },
-                    .style = if (is_cursor) cursor_resolved else resolved,
+                    .style = cell_style,
                 });
             }
         }
@@ -224,6 +249,86 @@ test "TextInput.draw: zero-width window does not panic" {
     const t: TextInput(Color, 16) = .{};
     t.draw(win, catppuccin_mocha);
     try std.testing.expectEqualStrings(" ", screen.readCell(0, 0).?.char.grapheme);
+}
+
+test "TextInput.draw: placeholder shows when buffer is empty" {
+    var screen = try vaxis.Screen.init(std.testing.allocator, .{
+        .rows = 1, .cols = 12, .x_pixel = 0, .y_pixel = 0,
+    });
+    defer screen.deinit(std.testing.allocator);
+    const win = makeWin(&screen, 12, 1);
+    const t: TextInput(Color, 16) = .{
+        .placeholder       = "search...",
+        .placeholder_style = .{ .fg = .color_8 },
+    };
+    t.draw(win, catppuccin_mocha);
+    // "search..." starts at col 0; col 0 is the cursor so it's
+    // reversed but the glyph is still 's'. Cols 1..8 carry the
+    // rest of the placeholder in placeholder_style.
+    try std.testing.expectEqualStrings("s", screen.readCell(0, 0).?.char.grapheme);
+    try std.testing.expectEqualStrings("e", screen.readCell(1, 0).?.char.grapheme);
+    try std.testing.expectEqualStrings(".", screen.readCell(8, 0).?.char.grapheme);
+    const placeholder_fg = catppuccin_mocha.colors.get(.color_8);
+    try std.testing.expectEqual(placeholder_fg, screen.readCell(1, 0).?.style.fg);
+    try std.testing.expectEqual(placeholder_fg, screen.readCell(8, 0).?.style.fg);
+}
+
+test "TextInput.draw: placeholder hidden once buffer is non-empty" {
+    var screen = try vaxis.Screen.init(std.testing.allocator, .{
+        .rows = 1, .cols = 12, .x_pixel = 0, .y_pixel = 0,
+    });
+    defer screen.deinit(std.testing.allocator);
+    const win = makeWin(&screen, 12, 1);
+    var t: TextInput(Color, 16) = .{
+        .placeholder       = "search...",
+        .placeholder_style = .{ .fg = .color_8 },
+        .style             = .{ .fg = .color_7 },
+    };
+    @memcpy(t.buffer[0..2], "hi");
+    t.len = 2;
+    t.cursor = 2;
+    t.draw(win, catppuccin_mocha);
+    // Buffer 'hi' shows; nothing from the placeholder.
+    try std.testing.expectEqualStrings("h", screen.readCell(0, 0).?.char.grapheme);
+    try std.testing.expectEqualStrings("i", screen.readCell(1, 0).?.char.grapheme);
+    // Col 3 (after the cursor) is a blank in the widget's own style,
+    // not from the placeholder.
+    try std.testing.expectEqualStrings(" ", screen.readCell(3, 0).?.char.grapheme);
+    const widget_fg = catppuccin_mocha.colors.get(.color_7);
+    try std.testing.expectEqual(widget_fg, screen.readCell(3, 0).?.style.fg);
+}
+
+test "TextInput.draw: cursor over placeholder uses cursor style, not placeholder style" {
+    var screen = try vaxis.Screen.init(std.testing.allocator, .{
+        .rows = 1, .cols = 8, .x_pixel = 0, .y_pixel = 0,
+    });
+    defer screen.deinit(std.testing.allocator);
+    const win = makeWin(&screen, 8, 1);
+    const t: TextInput(Color, 16) = .{
+        .placeholder       = "type...",
+        .placeholder_style = .{ .fg = .color_8 },
+        .style             = .{ .fg = .color_4 },
+    };
+    t.draw(win, catppuccin_mocha);
+    // Col 0 = cursor over placeholder's 't'. Cell is reverse-video
+    // on the widget's own style, not on the placeholder's.
+    try std.testing.expect(screen.readCell(0, 0).?.style.reverse);
+    // Col 1 = placeholder's 'y' — non-cursor, so placeholder style.
+    try std.testing.expect(!screen.readCell(1, 0).?.style.reverse);
+}
+
+test "TextInput.draw: placeholder longer than window truncates at the right edge" {
+    var screen = try vaxis.Screen.init(std.testing.allocator, .{
+        .rows = 1, .cols = 4, .x_pixel = 0, .y_pixel = 0,
+    });
+    defer screen.deinit(std.testing.allocator);
+    const win = makeWin(&screen, 4, 1);
+    const t: TextInput(Color, 16) = .{ .placeholder = "much too long" };
+    t.draw(win, catppuccin_mocha);
+    try std.testing.expectEqualStrings("m", screen.readCell(0, 0).?.char.grapheme);
+    try std.testing.expectEqualStrings("u", screen.readCell(1, 0).?.char.grapheme);
+    try std.testing.expectEqualStrings("c", screen.readCell(2, 0).?.char.grapheme);
+    try std.testing.expectEqualStrings("h", screen.readCell(3, 0).?.char.grapheme);
 }
 
 test "TextInput(C, N): works with a user-defined color enum" {
