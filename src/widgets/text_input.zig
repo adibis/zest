@@ -17,9 +17,23 @@
 //! `placeholder_style`) so the cursor stays visually distinct from
 //! the ghost text regardless of the theme.
 //!
+//! `handleKey` accepts the small keyboard vocabulary a single-line
+//! editor needs:
+//!
+//!   * printable ASCII (' '..'~') — insert at cursor, cursor
+//!     advances by 1. No-op when the buffer is full.
+//!   * Backspace — delete the character before the cursor. No-op
+//!     when the cursor is at 0.
+//!   * Left / Right arrow — move cursor by one. Left stops at 0;
+//!     Right stops at `len` (append position).
+//!   * Home / End — jump to 0 / `len`.
+//!
+//! Every other key is ignored so the caller routes it elsewhere
+//! (Enter for submit, Esc for dismiss, Tab for focus, etc. — all
+//! app-level concerns).
+//!
 //! Horizontal scroll (so a cursor past the window's right edge
-//! shifts the visible slice left) and handleKey routing land in
-//! subsequent commits.
+//! shifts the visible slice left) lands in a subsequent commit.
 //!
 //! ASCII-only. Debug builds assert every buffer byte is < 0x80.
 //! Multibyte UTF-8 is explicitly out of scope for v1 — same policy
@@ -66,6 +80,63 @@ pub fn TextInput(comptime C: type, comptime max_len: usize) type {
         pub fn clear(self: *Self) void {
             self.len = 0;
             self.cursor = 0;
+        }
+
+        /// Editing key routing for a single-line input. Recognised
+        /// keys are described on the module comment; every other
+        /// key is a no-op so the caller routes it elsewhere (Enter
+        /// for submit, Esc for dismiss, Tab for focus).
+        pub fn handleKey(self: *Self, key: vaxis.Key) void {
+            if (key.matches(vaxis.Key.backspace, .{})) {
+                if (self.cursor == 0) return;
+                // Shift bytes at [cursor .. len] down by one to fill
+                // the gap left by the deleted char.
+                std.mem.copyForwards(
+                    u8,
+                    self.buffer[self.cursor - 1 .. self.len - 1],
+                    self.buffer[self.cursor .. self.len],
+                );
+                self.cursor -= 1;
+                self.len -= 1;
+                return;
+            }
+            if (key.matches(vaxis.Key.left, .{})) {
+                if (self.cursor > 0) self.cursor -= 1;
+                return;
+            }
+            if (key.matches(vaxis.Key.right, .{})) {
+                if (self.cursor < self.len) self.cursor += 1;
+                return;
+            }
+            if (key.matches(vaxis.Key.home, .{})) {
+                self.cursor = 0;
+                return;
+            }
+            if (key.matches(vaxis.Key.end, .{})) {
+                self.cursor = self.len;
+                return;
+            }
+
+            // Printable ASCII insertion. The `key.matches(cp, .{})`
+            // form checks modifiers so Ctrl-A / Alt-A don't get
+            // inserted as literals.
+            const cp = key.codepoint;
+            if (cp >= ' ' and cp <= '~' and key.matches(cp, .{})) {
+                if (self.len >= max_len) return;
+                // Shift bytes at [cursor .. len] up by one to make
+                // room for the inserted char at `cursor`.
+                if (self.cursor < self.len) {
+                    std.mem.copyBackwards(
+                        u8,
+                        self.buffer[self.cursor + 1 .. self.len + 1],
+                        self.buffer[self.cursor .. self.len],
+                    );
+                }
+                self.buffer[self.cursor] = @intCast(cp);
+                self.cursor += 1;
+                self.len += 1;
+                return;
+            }
         }
 
         /// Render the input on row 0 of `win`. Text extends
@@ -249,6 +320,103 @@ test "TextInput.draw: zero-width window does not panic" {
     const t: TextInput(Color, 16) = .{};
     t.draw(win, catppuccin_mocha);
     try std.testing.expectEqualStrings(" ", screen.readCell(0, 0).?.char.grapheme);
+}
+
+test "TextInput.handleKey: printable char inserts at cursor and advances" {
+    var t: TextInput(Color, 16) = .{};
+    t.handleKey(.{ .codepoint = 'a' });
+    t.handleKey(.{ .codepoint = 'b' });
+    t.handleKey(.{ .codepoint = 'c' });
+    try std.testing.expectEqualStrings("abc", t.value());
+    try std.testing.expectEqual(@as(usize, 3), t.cursor);
+}
+
+test "TextInput.handleKey: insertion in the middle shifts trailing bytes" {
+    var t: TextInput(Color, 16) = .{};
+    for ("abcd") |c| t.handleKey(.{ .codepoint = c });
+    t.cursor = 2; // between 'b' and 'c'
+    t.handleKey(.{ .codepoint = 'X' });
+    try std.testing.expectEqualStrings("abXcd", t.value());
+    try std.testing.expectEqual(@as(usize, 3), t.cursor);
+}
+
+test "TextInput.handleKey: printable ignored when buffer full" {
+    var t: TextInput(Color, 3) = .{};
+    for ("abc") |c| t.handleKey(.{ .codepoint = c });
+    try std.testing.expectEqual(@as(usize, 3), t.len);
+    t.handleKey(.{ .codepoint = 'd' });
+    try std.testing.expectEqualStrings("abc", t.value());
+    try std.testing.expectEqual(@as(usize, 3), t.cursor);
+}
+
+test "TextInput.handleKey: printable char with modifier is ignored" {
+    var t: TextInput(Color, 16) = .{};
+    t.handleKey(.{ .codepoint = 'a', .mods = .{ .ctrl = true } });
+    try std.testing.expectEqualStrings("", t.value());
+}
+
+test "TextInput.handleKey: backspace deletes before cursor and moves cursor left" {
+    var t: TextInput(Color, 16) = .{};
+    for ("abcd") |c| t.handleKey(.{ .codepoint = c });
+    t.handleKey(.{ .codepoint = vaxis.Key.backspace });
+    try std.testing.expectEqualStrings("abc", t.value());
+    try std.testing.expectEqual(@as(usize, 3), t.cursor);
+}
+
+test "TextInput.handleKey: backspace in the middle shifts trailing bytes" {
+    var t: TextInput(Color, 16) = .{};
+    for ("abcd") |c| t.handleKey(.{ .codepoint = c });
+    t.cursor = 2;
+    t.handleKey(.{ .codepoint = vaxis.Key.backspace });
+    // Deletes 'b'.
+    try std.testing.expectEqualStrings("acd", t.value());
+    try std.testing.expectEqual(@as(usize, 1), t.cursor);
+}
+
+test "TextInput.handleKey: backspace at cursor 0 is a safe no-op" {
+    var t: TextInput(Color, 16) = .{};
+    for ("abc") |c| t.handleKey(.{ .codepoint = c });
+    t.cursor = 0;
+    t.handleKey(.{ .codepoint = vaxis.Key.backspace });
+    try std.testing.expectEqualStrings("abc", t.value());
+    try std.testing.expectEqual(@as(usize, 0), t.cursor);
+}
+
+test "TextInput.handleKey: arrow left and right move cursor within bounds" {
+    var t: TextInput(Color, 16) = .{};
+    for ("abc") |c| t.handleKey(.{ .codepoint = c });
+    try std.testing.expectEqual(@as(usize, 3), t.cursor);
+    t.handleKey(.{ .codepoint = vaxis.Key.left });
+    try std.testing.expectEqual(@as(usize, 2), t.cursor);
+    t.handleKey(.{ .codepoint = vaxis.Key.right });
+    try std.testing.expectEqual(@as(usize, 3), t.cursor);
+    // Right at the end stays put.
+    t.handleKey(.{ .codepoint = vaxis.Key.right });
+    try std.testing.expectEqual(@as(usize, 3), t.cursor);
+    // Left three times from the end goes to 0 and stays.
+    t.handleKey(.{ .codepoint = vaxis.Key.left });
+    t.handleKey(.{ .codepoint = vaxis.Key.left });
+    t.handleKey(.{ .codepoint = vaxis.Key.left });
+    t.handleKey(.{ .codepoint = vaxis.Key.left });
+    try std.testing.expectEqual(@as(usize, 0), t.cursor);
+}
+
+test "TextInput.handleKey: Home and End jump to bounds" {
+    var t: TextInput(Color, 16) = .{};
+    for ("hello") |c| t.handleKey(.{ .codepoint = c });
+    t.handleKey(.{ .codepoint = vaxis.Key.home });
+    try std.testing.expectEqual(@as(usize, 0), t.cursor);
+    t.handleKey(.{ .codepoint = vaxis.Key.end });
+    try std.testing.expectEqual(@as(usize, 5), t.cursor);
+}
+
+test "TextInput.handleKey: unrecognised key is a no-op" {
+    var t: TextInput(Color, 16) = .{};
+    for ("abc") |c| t.handleKey(.{ .codepoint = c });
+    const enter: vaxis.Key = .{ .codepoint = vaxis.Key.enter };
+    t.handleKey(enter);
+    try std.testing.expectEqualStrings("abc", t.value());
+    try std.testing.expectEqual(@as(usize, 3), t.cursor);
 }
 
 test "TextInput.draw: placeholder shows when buffer is empty" {
