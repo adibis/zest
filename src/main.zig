@@ -338,6 +338,31 @@ fn dashboardActiveFocus(state: *State) *zest.FocusStack {
 /// (UB in ReleaseFast, panic in ReleaseSafe). The same guard the widget
 /// layer uses in `subcell.Discretise.measure` applies to demo code that
 /// crosses the `f32 → int` boundary.
+/// ASCII-fold substring search: returns the index of the first
+/// occurrence of `needle` in `haystack` under ASCII case folding,
+/// or null when there's no match. Empty needle matches at index 0.
+///
+/// ASCII-only by design — matches the TextInput widget's own
+/// contract, so the search box and the widget agree on what
+/// "case-insensitive" means. A unicode-aware search would need a
+/// proper case-fold (locale-dependent Turkish I, ß → SS, etc.).
+fn asciiIndexOfIgnoreCase(haystack: []const u8, needle: []const u8) ?usize {
+    if (needle.len == 0) return 0;
+    if (haystack.len < needle.len) return null;
+    var i: usize = 0;
+    while (i + needle.len <= haystack.len) : (i += 1) {
+        var match = true;
+        for (needle, 0..) |n, j| {
+            if (std.ascii.toLower(haystack[i + j]) != std.ascii.toLower(n)) {
+                match = false;
+                break;
+            }
+        }
+        if (match) return i;
+    }
+    return null;
+}
+
 fn fmtPct(buf: []u8, fraction: f32) []const u8 {
     const safe = if (std.math.isNan(fraction)) 0.0 else fraction;
     const pct: u32 = @intFromFloat(std.math.clamp(safe, 0.0, 1.0) * 100.0);
@@ -954,8 +979,13 @@ fn update(state: *State, event: zest.Event, alloc: std.mem.Allocator) zest.Updat
                 if (key.matches(vaxis.Key.enter, .{})) {
                     const query = state.search_input.value();
                     if (query.len > 0) {
+                        // Case-insensitive: users typing "README" expect
+                        // to find "readme.md". ASCII-only fold matches
+                        // the TextInput widget's own ASCII contract; a
+                        // future unicode-aware input widget would need
+                        // a proper case-fold instead.
                         for (files_items, 0..) |item, i| {
-                            if (std.mem.indexOf(u8, item, query) != null) {
+                            if (asciiIndexOfIgnoreCase(item, query) != null) {
                                 state.files_list.selected = i;
                                 state.focus.active_domain = .sidebar;
                                 state.focus.sidebar.set(.files);
