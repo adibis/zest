@@ -329,6 +329,21 @@ fn dashboardActiveFocus(state: *State) *zest.FocusStack {
     return zest.Layout.focusStateActiveFocus(dashboard_layout, &state.dashboard_focus);
 }
 
+/// Set the active focus domain to the sidebar and select the
+/// named pane inside it. One helper keeps caller sites from
+/// reaching into `state.focus`'s internals directly — the search
+/// popup and the numeric-shortcut handler both jump into the
+/// sidebar's files/branches/commits/stash panes and shouldn't
+/// need to know the two-line dance.
+///
+/// `pane` is `anytype` because the pane enum is a private local
+/// inside `DomainFocusType(...)` and isn't reachable by name from
+/// here; the `sidebar.set()` call still type-checks the argument.
+fn focusSidebarPane(state: *State, pane: anytype) void {
+    state.focus.active_domain = .sidebar;
+    state.focus.sidebar.set(pane);
+}
+
 /// Format a fraction in [0,1] as "{N}%" into `buf`. Returns the formatted
 /// slice; the buffer's contents stay stable for the slice's lifetime, so
 /// callers pass a State-owned buffer for frame-spanning use.
@@ -984,8 +999,7 @@ fn update(state: *State, event: zest.Event, alloc: std.mem.Allocator) zest.Updat
                         for (files_items, 0..) |item, i| {
                             if (asciiIndexOfIgnoreCase(item, query) != null) {
                                 state.files_list.selected = i;
-                                state.focus.active_domain = .sidebar;
-                                state.focus.sidebar.set(.files);
+                                focusSidebarPane(state, .files);
                                 break;
                             }
                         }
