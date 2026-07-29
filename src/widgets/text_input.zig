@@ -95,6 +95,11 @@ pub fn TextInput(comptime C: type, comptime max_len: usize) type {
         /// key is a no-op so the caller routes it elsewhere (Enter
         /// for submit, Esc for dismiss, Tab for focus).
         pub fn handleKey(self: *Self, key: vaxis.Key) void {
+            // The cursor-in-range invariant is documented on the
+            // `cursor` field; trap misuse at entry rather than
+            // silently accepting an inconsistent state that would
+            // insert past `len` and leave gap bytes uninitialised.
+            std.debug.assert(self.cursor <= self.len);
             if (key.matches(vaxis.Key.backspace, .{})) {
                 if (self.cursor == 0) return;
                 // Shift bytes at [cursor .. len] down by one to fill
@@ -156,6 +161,11 @@ pub fn TextInput(comptime C: type, comptime max_len: usize) type {
         /// on-screen.
         pub fn draw(self: *Self, win: vaxis.Window, theme: Theme(C)) void {
             if (win.width == 0 or win.height == 0) return;
+            // Same cursor-in-range invariant handleKey traps. If
+            // the caller wrote a cursor past `len`, the scroll
+            // rebase below would silently paint garbage from
+            // uninitialised buffer cells.
+            std.debug.assert(self.cursor <= self.len);
             if (std.debug.runtime_safety) {
                 for (self.buffer[0..self.len]) |b| std.debug.assert(b < 0x80);
                 for (self.placeholder) |b| std.debug.assert(b < 0x80);
