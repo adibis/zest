@@ -32,8 +32,11 @@
 //! (Enter for submit, Esc for dismiss, Tab for focus, etc. — all
 //! app-level concerns).
 //!
-//! Horizontal scroll (so a cursor past the window's right edge
-//! shifts the visible slice left) lands in a subsequent commit.
+//! When the buffer or cursor exceeds the visible width, `draw`
+//! offsets the visible slice horizontally so the cursor stays in
+//! view. The offset lives on the widget as `scroll_offset` and is
+//! rebased at draw time based on `cursor` and `win.width` — apps
+//! never touch it directly, same as Table's `scroll_offset`.
 //!
 //! ASCII-only. Debug builds assert every buffer byte is < 0x80.
 //! Multibyte UTF-8 is explicitly out of scope for v1 — same policy
@@ -58,6 +61,10 @@ pub fn TextInput(comptime C: type, comptime max_len: usize) type {
         /// Always in `[0, len]`. When equal to `len`, the cursor
         /// sits one past the last character (append mode).
         cursor: usize = 0,
+        /// Number of leading bytes hidden by horizontal scroll.
+        /// Adjusted by `draw` (which knows the window width) to
+        /// keep the cursor in view; apps don't set it directly.
+        scroll_offset: usize = 0,
 
         /// Style for the visible text cells (fg + optional bg).
         style: Style(C) = .{},
@@ -76,10 +83,11 @@ pub fn TextInput(comptime C: type, comptime max_len: usize) type {
             return self.buffer[0..self.len];
         }
 
-        /// Reset the widget to empty. Cursor returns to position 0.
+        /// Reset the widget to empty. Cursor + scroll return to 0.
         pub fn clear(self: *Self) void {
             self.len = 0;
             self.cursor = 0;
+            self.scroll_offset = 0;
         }
 
         /// Editing key routing for a single-line input. Recognised
@@ -140,17 +148,29 @@ pub fn TextInput(comptime C: type, comptime max_len: usize) type {
         }
 
         /// Render the input on row 0 of `win`. Text extends
-        /// left-aligned from column 0; the cursor sits on the
-        /// current insert position in reverse-video so it reads on
-        /// any terminal regardless of cursor-visibility settings.
-        /// Bytes past the visible width are clipped silently;
-        /// horizontal scroll to keep the cursor in view lands in
-        /// a subsequent commit.
-        pub fn draw(self: Self, win: vaxis.Window, theme: Theme(C)) void {
+        /// left-aligned from `scroll_offset`; the cursor sits on
+        /// its column in reverse-video so it reads on any terminal
+        /// regardless of cursor-visibility settings. `draw` rebases
+        /// `scroll_offset` if the cursor has moved out of view, so
+        /// long text scrolls horizontally to keep the cursor
+        /// on-screen.
+        pub fn draw(self: *Self, win: vaxis.Window, theme: Theme(C)) void {
             if (win.width == 0 or win.height == 0) return;
             if (std.debug.runtime_safety) {
                 for (self.buffer[0..self.len]) |b| std.debug.assert(b < 0x80);
                 for (self.placeholder) |b| std.debug.assert(b < 0x80);
+            }
+
+            // Rebase scroll_offset so the cursor stays visible.
+            // Left edge case: cursor moved above the offset.
+            // Right edge case: cursor moved past offset + width - 1
+            // (the -1 keeps the cursor cell itself in view rather
+            // than one column past the visible strip).
+            const w: usize = win.width;
+            if (self.cursor < self.scroll_offset) {
+                self.scroll_offset = self.cursor;
+            } else if (self.cursor >= self.scroll_offset + w) {
+                self.scroll_offset = self.cursor + 1 - w;
             }
 
             const resolved         = theme.resolve(self.style);
@@ -165,10 +185,11 @@ pub fn TextInput(comptime C: type, comptime max_len: usize) type {
             const cursor_resolved = theme.resolve(cursor_style);
 
             const show_placeholder = self.len == 0 and self.placeholder.len > 0;
+            const offset = self.scroll_offset;
 
             var col: u16 = 0;
             while (col < win.width) : (col += 1) {
-                const i: usize = col;
+                const i: usize = offset + col;
                 const is_cursor = i == self.cursor;
 
                 var glyph: []const u8 = " ";
@@ -203,7 +224,7 @@ fn makeWin(screen: *vaxis.Screen, w: u16, h: u16) vaxis.Window {
 }
 
 test "TextInput: default state is empty with cursor at 0" {
-    const t: TextInput(Color, 32) = .{};
+    var t: TextInput(Color, 32) = .{};
     try std.testing.expectEqual(@as(usize, 0), t.len);
     try std.testing.expectEqual(@as(usize, 0), t.cursor);
     try std.testing.expectEqualStrings("", t.value());
@@ -232,7 +253,7 @@ test "TextInput.draw: empty input renders blank cells with cursor at 0" {
     });
     defer screen.deinit(std.testing.allocator);
     const win = makeWin(&screen, 5, 1);
-    const t: TextInput(Color, 16) = .{};
+    var t: TextInput(Color, 16) = .{};
     t.draw(win, catppuccin_mocha);
     var col: u16 = 0;
     while (col < 5) : (col += 1) {
@@ -317,7 +338,7 @@ test "TextInput.draw: zero-width window does not panic" {
     });
     defer screen.deinit(std.testing.allocator);
     const win = makeWin(&screen, 0, 1);
-    const t: TextInput(Color, 16) = .{};
+    var t: TextInput(Color, 16) = .{};
     t.draw(win, catppuccin_mocha);
     try std.testing.expectEqualStrings(" ", screen.readCell(0, 0).?.char.grapheme);
 }
@@ -425,7 +446,7 @@ test "TextInput.draw: placeholder shows when buffer is empty" {
     });
     defer screen.deinit(std.testing.allocator);
     const win = makeWin(&screen, 12, 1);
-    const t: TextInput(Color, 16) = .{
+    var t: TextInput(Color, 16) = .{
         .placeholder       = "search...",
         .placeholder_style = .{ .fg = .color_8 },
     };
@@ -472,7 +493,7 @@ test "TextInput.draw: cursor over placeholder uses cursor style, not placeholder
     });
     defer screen.deinit(std.testing.allocator);
     const win = makeWin(&screen, 8, 1);
-    const t: TextInput(Color, 16) = .{
+    var t: TextInput(Color, 16) = .{
         .placeholder       = "type...",
         .placeholder_style = .{ .fg = .color_8 },
         .style             = .{ .fg = .color_4 },
@@ -491,12 +512,71 @@ test "TextInput.draw: placeholder longer than window truncates at the right edge
     });
     defer screen.deinit(std.testing.allocator);
     const win = makeWin(&screen, 4, 1);
-    const t: TextInput(Color, 16) = .{ .placeholder = "much too long" };
+    var t: TextInput(Color, 16) = .{ .placeholder = "much too long" };
     t.draw(win, catppuccin_mocha);
     try std.testing.expectEqualStrings("m", screen.readCell(0, 0).?.char.grapheme);
     try std.testing.expectEqualStrings("u", screen.readCell(1, 0).?.char.grapheme);
     try std.testing.expectEqualStrings("c", screen.readCell(2, 0).?.char.grapheme);
     try std.testing.expectEqualStrings("h", screen.readCell(3, 0).?.char.grapheme);
+}
+
+test "TextInput.draw: cursor past window width scrolls to keep cursor visible" {
+    var screen = try vaxis.Screen.init(std.testing.allocator, .{
+        .rows = 1, .cols = 5, .x_pixel = 0, .y_pixel = 0,
+    });
+    defer screen.deinit(std.testing.allocator);
+    const win = makeWin(&screen, 5, 1);
+    var t: TextInput(Color, 32) = .{};
+    for ("abcdefghij") |c| t.handleKey(.{ .codepoint = c });
+    // cursor is at 10 (append), buffer len is 10, window width 5.
+    // scroll_offset should rebase so the cursor stays visible on
+    // the last column: offset = 10 + 1 - 5 = 6, visible = "ghij" + cursor.
+    t.draw(win, catppuccin_mocha);
+    try std.testing.expectEqual(@as(usize, 6), t.scroll_offset);
+    try std.testing.expectEqualStrings("g", screen.readCell(0, 0).?.char.grapheme);
+    try std.testing.expectEqualStrings("h", screen.readCell(1, 0).?.char.grapheme);
+    try std.testing.expectEqualStrings("i", screen.readCell(2, 0).?.char.grapheme);
+    try std.testing.expectEqualStrings("j", screen.readCell(3, 0).?.char.grapheme);
+    // Col 4 is the cursor cell (a blank in reverse video since we're
+    // at the append position past 'j').
+    try std.testing.expect(screen.readCell(4, 0).?.style.reverse);
+}
+
+test "TextInput.draw: cursor moved back before scroll_offset scrolls left" {
+    var screen = try vaxis.Screen.init(std.testing.allocator, .{
+        .rows = 1, .cols = 5, .x_pixel = 0, .y_pixel = 0,
+    });
+    defer screen.deinit(std.testing.allocator);
+    const win = makeWin(&screen, 5, 1);
+    var t: TextInput(Color, 32) = .{ .scroll_offset = 6 };
+    for ("abcdefghij") |c| t.handleKey(.{ .codepoint = c });
+    t.cursor = 2; // moved cursor left past the current offset
+    t.draw(win, catppuccin_mocha);
+    // Rebases to keep cursor visible on the left edge.
+    try std.testing.expectEqual(@as(usize, 2), t.scroll_offset);
+    // Visible strip starts at 'c' now.
+    try std.testing.expectEqualStrings("c", screen.readCell(0, 0).?.char.grapheme);
+    try std.testing.expect(screen.readCell(0, 0).?.style.reverse); // cursor at c
+}
+
+test "TextInput.draw: short buffer leaves scroll_offset at 0" {
+    var screen = try vaxis.Screen.init(std.testing.allocator, .{
+        .rows = 1, .cols = 10, .x_pixel = 0, .y_pixel = 0,
+    });
+    defer screen.deinit(std.testing.allocator);
+    const win = makeWin(&screen, 10, 1);
+    var t: TextInput(Color, 32) = .{};
+    for ("hi") |c| t.handleKey(.{ .codepoint = c });
+    t.draw(win, catppuccin_mocha);
+    try std.testing.expectEqual(@as(usize, 0), t.scroll_offset);
+    try std.testing.expectEqualStrings("h", screen.readCell(0, 0).?.char.grapheme);
+    try std.testing.expectEqualStrings("i", screen.readCell(1, 0).?.char.grapheme);
+}
+
+test "TextInput.clear: resets scroll_offset too" {
+    var t: TextInput(Color, 32) = .{ .scroll_offset = 4, .cursor = 5, .len = 5 };
+    t.clear();
+    try std.testing.expectEqual(@as(usize, 0), t.scroll_offset);
 }
 
 test "TextInput(C, N): works with a user-defined color enum" {
