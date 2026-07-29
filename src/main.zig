@@ -798,27 +798,25 @@ fn draw(state: *State, win: vaxis.Window) void {
     drawSearchPopup(state, win, theme);
 }
 
+/// Single-row child inside a popup body, insetting the left/right
+/// edges by one column so the row doesn't sit flush against the
+/// border. Used by every popup body renderer for consistent
+/// interior padding.
+fn paddedRow(body: vaxis.Window, y_off: u16) vaxis.Window {
+    return body.child(.{
+        .x_off  = 1,
+        .y_off  = y_off,
+        .width  = body.width -| 2,
+        .height = 1,
+    });
+}
+
 fn drawSearchPopup(state: *State, win: vaxis.Window, theme: zest.DefaultTheme) void {
     const body = state.search_popup.draw(win, theme) orelse return;
     if (body.width == 0 or body.height == 0) return;
-    // TextInput on the first content row with 1-col left/right
-    // padding so it doesn't sit flush against the border.
-    const input_win = body.child(.{
-        .x_off = 1,
-        .y_off = 0,
-        .width = body.width -| 2,
-        .height = 1,
-    });
-    state.search_input.draw(input_win, theme);
-    // Hint two rows below the input if the popup has room.
+    state.search_input.draw(paddedRow(body, 0), theme);
     if (body.height >= 3) {
-        const hint_win = body.child(.{
-            .x_off = 1,
-            .y_off = 2,
-            .width = body.width -| 2,
-            .height = 1,
-        });
-        zest.Text.draw(hint_win,
+        zest.Text.draw(paddedRow(body, 2),
             "Enter to jump to first match  ·  Esc to cancel",
             zest.DefaultStyle{ .fg = .color_8, .bg = .color_0 }, theme, .{});
     }
