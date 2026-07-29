@@ -15,7 +15,17 @@
 //! input widget carries so the user knows what's expected. The
 //! cursor cell is drawn in reverse-video on top of `style` (not
 //! `placeholder_style`) so the cursor stays visually distinct from
-//! the ghost text regardless of the theme.
+//! the ghost text.
+//!
+//! For that distinction to actually read on every theme, set an
+//! explicit `style.bg` — reverse video swaps fg/bg, so when
+//! `style.bg` is unset the cursor cell's bg resolves to the
+//! terminal default. If the surrounding surface is also terminal
+//! default (e.g. the widget sits directly on the terminal
+//! background, not on a lifted popup surface), the cursor loses
+//! contrast. The demo's search popup sets both `style.bg` and
+//! `placeholder_style.bg` to `.color_0` to keep the cursor
+//! readable on the popup's raised surface.
 //!
 //! `handleKey` accepts the small keyboard vocabulary a single-line
 //! editor needs:
