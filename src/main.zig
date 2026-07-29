@@ -308,6 +308,13 @@ const State = struct {
     /// Toggled with `?`; Esc closes. The popup body renders a
     /// keybinding cheatsheet inside `drawHelpPopup`.
     help_popup:        zest.Popup(zest.Color),
+    /// Search popup for jumping the sidebar files list to a
+    /// matching entry. Opened with `/`; Enter jumps to the first
+    /// match and closes; Esc closes without changing selection.
+    /// Composes Popup + TextInput — the popup body renders the
+    /// text input on its top inner row.
+    search_popup:      zest.Popup(zest.Color),
+    search_input:      zest.TextInput(zest.Color, 64),
 };
 
 fn activeFocus(state: *State) *zest.FocusStack {
@@ -755,13 +762,42 @@ fn draw(state: *State, win: vaxis.Window) void {
         .width = footer_win.width -| 2,
     });
     zest.Text.draw(footer_keys,
-        "h/l: tab  j/k: navigate  ?: help  q: quit",
+        "h/l: tab  j/k: navigate  /: search  ?: help  q: quit",
         zest.DefaultStyle{ .fg = .color_7 }, theme, .{});
 
-    // Help popup overlays the active tab when open. Drawn last so
-    // it sits above the tab content and the footer is still
-    // visible underneath the dim.
+    // Popups overlay the active tab when open. Drawn last so
+    // they sit above the tab content and the footer is still
+    // visible underneath. Search draws after help so if both
+    // happen to be open (they can't via keybindings, but the
+    // widget doesn't gate on it) search wins.
     drawHelpPopup(state, win, theme);
+    drawSearchPopup(state, win, theme);
+}
+
+fn drawSearchPopup(state: *State, win: vaxis.Window, theme: zest.DefaultTheme) void {
+    const body = state.search_popup.draw(win, theme) orelse return;
+    if (body.width == 0 or body.height == 0) return;
+    // TextInput on the first content row with 1-col left/right
+    // padding so it doesn't sit flush against the border.
+    const input_win = body.child(.{
+        .x_off = 1,
+        .y_off = 0,
+        .width = body.width -| 2,
+        .height = 1,
+    });
+    state.search_input.draw(input_win, theme);
+    // Hint two rows below the input if the popup has room.
+    if (body.height >= 3) {
+        const hint_win = body.child(.{
+            .x_off = 1,
+            .y_off = 2,
+            .width = body.width -| 2,
+            .height = 1,
+        });
+        zest.Text.draw(hint_win,
+            "Enter to jump to first match  ·  Esc to cancel",
+            zest.DefaultStyle{ .fg = .color_8, .bg = .color_0 }, theme, .{});
+    }
 }
 
 fn drawHelpPopup(state: *State, win: vaxis.Window, theme: zest.DefaultTheme) void {
@@ -777,14 +813,15 @@ fn drawHelpPopup(state: *State, win: vaxis.Window, theme: zest.DefaultTheme) voi
     const desc_style: zest.DefaultStyle = .{ .fg = .color_7, .bg = body_bg };
 
     const lines = [_]struct { key: []const u8, desc: []const u8 }{
-        .{ .key = " h / l",   .desc = "Switch tabs (Showcase / Dashboard)"   },
-        .{ .key = " j / k",   .desc = "Navigate the focused list or table"   },
-        .{ .key = " Ctrl-W",  .desc = "Switch domain (sidebar / main)"       },
-        .{ .key = " 1 - 4",   .desc = "Jump to sidebar pane (Showcase tab)"  },
-        .{ .key = " 0",       .desc = "Jump to the main pane (Showcase tab)" },
-        .{ .key = " ?",       .desc = "Toggle this help"                     },
-        .{ .key = " Esc",     .desc = "Close this popup"                     },
-        .{ .key = " q",       .desc = "Quit"                                 },
+        .{ .key = " h / l",   .desc = "Switch tabs (Showcase / Dashboard)"      },
+        .{ .key = " j / k",   .desc = "Navigate the focused list or table"      },
+        .{ .key = " Ctrl-W",  .desc = "Switch domain (sidebar / main)"          },
+        .{ .key = " 1 - 4",   .desc = "Jump to sidebar pane (Showcase tab)"     },
+        .{ .key = " 0",       .desc = "Jump to the main pane (Showcase tab)"    },
+        .{ .key = " /",       .desc = "Search — jump files list to first match" },
+        .{ .key = " ?",       .desc = "Toggle this help"                        },
+        .{ .key = " Esc",     .desc = "Close this popup"                        },
+        .{ .key = " q",       .desc = "Quit"                                    },
     };
     // Single inner-padding row at the top so the first line breathes
     // beneath the title bar.
@@ -903,6 +940,39 @@ fn update(state: *State, event: zest.Event, alloc: std.mem.Allocator) zest.Updat
     _ = alloc;
     switch (event) {
         .key_press => |key| {
+            // Search popup takes priority when open — it's modal
+            // AND routes keys into the TextInput, so no other
+            // handler should see them. Esc cancels; Enter jumps
+            // the files list and closes; everything else edits
+            // the input.
+            if (state.search_popup.is_open) {
+                if (key.matches(vaxis.Key.escape, .{})) {
+                    state.search_popup.close();
+                    state.search_input.clear();
+                    return .redraw;
+                }
+                if (key.matches(vaxis.Key.enter, .{})) {
+                    const query = state.search_input.value();
+                    if (query.len > 0) {
+                        for (files_items, 0..) |item, i| {
+                            if (std.mem.indexOf(u8, item, query) != null) {
+                                state.files_list.selected = i;
+                                state.focus.active_domain = .sidebar;
+                                state.focus.sidebar.set(.files);
+                                break;
+                            }
+                        }
+                    }
+                    state.search_popup.close();
+                    state.search_input.clear();
+                    return .redraw;
+                }
+                // q / Ctrl-C still quit even from inside the modal.
+                if (key.matches('q', .{ .ctrl = true }) or key.matches('c', .{ .ctrl = true })) return .quit;
+                state.search_input.handleKey(key);
+                return .redraw;
+            }
+
             // Help popup gets first refusal on every key. Esc-while-
             // open closes it (handleKey returns true); other keys
             // while open fall through to nothing — the popup is
@@ -915,6 +985,10 @@ fn update(state: *State, event: zest.Event, alloc: std.mem.Allocator) zest.Updat
             }
             if (key.matches('?', .{})) {
                 state.help_popup.toggle();
+                return .redraw;
+            }
+            if (key.matches('/', .{})) {
+                state.search_popup.open();
                 return .redraw;
             }
             if (key.matches('q', .{}) or key.matches('c', .{ .ctrl = true })) return .quit;
@@ -1073,6 +1147,24 @@ pub fn main(init: std.process.Init) !void {
             // raised body bg are already enough to make the popup
             // pop without wiping the tab content underneath.
             .backdrop_style = null,
+        },
+        .search_popup      = .{
+            // Compact — the popup holds one input row and a hint,
+            // so a fixed 5-row / 50-col box reads cleanly without
+            // guessing at percentage sizing. Magenta chrome so
+            // it's visually distinct from the blue help popup.
+            .width          = .{ .fixed = 50 },
+            .height         = .{ .fixed = 5 },
+            .title          = " Search ",
+            .title_style    = .{ .fg = .background, .bg = .color_5, .text = .{ .bold = true } },
+            .border_style   = .{ .fg = .color_5 },
+            .body_style     = .{ .bg = .color_0 },
+            .backdrop_style = null,
+        },
+        .search_input      = .{
+            .placeholder       = "type to search files...",
+            .placeholder_style = .{ .fg = .color_8, .bg = .color_0 },
+            .style             = .{ .fg = .color_7, .bg = .color_0 },
         },
     };
 
