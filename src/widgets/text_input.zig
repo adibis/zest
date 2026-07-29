@@ -193,8 +193,8 @@ pub fn TextInput(comptime C: type, comptime max_len: usize) type {
                 self.scroll_offset = self.cursor + 1 - w;
             }
 
-            const resolved         = theme.resolve(self.style);
-            const placeholder_res  = theme.resolve(self.placeholder_style);
+            const text_cell         = theme.resolve(self.style);
+            const placeholder_cell  = theme.resolve(self.placeholder_style);
             // Cursor cell uses reverse-video composed on top of the
             // widget's own style. Works on every terminal — no
             // cursor-visibility toggling needed, and the reverse
@@ -202,7 +202,7 @@ pub fn TextInput(comptime C: type, comptime max_len: usize) type {
             // colours so any theme's contrast is preserved.
             var cursor_style = self.style;
             cursor_style.text.reverse = true;
-            const cursor_resolved = theme.resolve(cursor_style);
+            const cursor_cell = theme.resolve(cursor_style);
 
             const show_placeholder = self.len == 0 and self.placeholder.len > 0;
             const offset = self.scroll_offset;
@@ -213,14 +213,14 @@ pub fn TextInput(comptime C: type, comptime max_len: usize) type {
                 const is_cursor = i == self.cursor;
 
                 var glyph: []const u8 = " ";
-                var cell_style = resolved;
+                var cell_style = text_cell;
                 if (i < self.len) {
                     glyph = self.buffer[i .. i + 1];
                 } else if (show_placeholder and i < self.placeholder.len) {
                     glyph = self.placeholder[i .. i + 1];
-                    cell_style = placeholder_res;
+                    cell_style = placeholder_cell;
                 }
-                if (is_cursor) cell_style = cursor_resolved;
+                if (is_cursor) cell_style = cursor_cell;
 
                 win.writeCell(col, 0, .{
                     .char  = .{ .grapheme = glyph, .width = 1 },
