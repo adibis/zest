@@ -792,9 +792,8 @@ fn draw(state: *State, win: vaxis.Window) void {
 
     // Popups overlay the active tab when open. Drawn last so
     // they sit above the tab content and the footer is still
-    // visible underneath. Search draws after help so if both
-    // happen to be open (they can't via keybindings, but the
-    // widget doesn't gate on it) search wins.
+    // visible underneath. Update routing gates on `is_open` so
+    // only one popup is ever open at once — no ordering concern.
     drawHelpPopup(state, win, theme);
     drawSearchPopup(state, win, theme);
 }
