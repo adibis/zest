@@ -360,8 +360,8 @@ zig build bench       # run the latency benchmark (ReleaseFast)
 | 4 — Core Widgets & Styling | `Text` (with `Anchor` placement), `List(C)`, `Theme(C)` / `Style(C)` / `WidgetTheme(C)`, `ByFocus(T)` / `ByState(E, T)`, Catppuccin presets | ✅ Complete |
 | 5 — Viz Widgets | `ProgressBar(C)`, `Gauge(C)`, `Spinner(C)`, `Sparkline(C)`, `TitleBar(C)`, sub-cell discretisation, `.tick` event + `RunOpts.tick_interval`, `Theme(C).noColor()` | ✅ Complete |
 | 6 — Table & Custom Widgets | `Table(C)` with column sizing, alignment, scroll, zebra stripes; `Tab(C)` with active underline and number/arrow navigation; `Popup(C)` with optional title bar and backdrop dim; `core.fillRow` shared row-paint helper; custom widget protocol documented in `docs/custom-widgets.md` with a worked example | ✅ Complete |
-| 7 — Release | Tabbed multi-view demo (`zig build run`, Showcase + Dashboard tabs), benchmark harness (`bench/`, `zig build bench`), `docs/`, v0.1.3 release tag | 🔄 In progress |
-| 8 — Input & Interactivity | Text input widget (cursor, buffer, horizontal scroll), mouse events, scrollable read-only text view | 🔲 Planned |
+| 7 — Release | Tabbed multi-view demo (`zig build run`, Showcase + Dashboard tabs), benchmark harness (`bench/`, `zig build bench`), `docs/`, v0.1.3 release tag | ✅ Complete |
+| 8 — Input & Interactivity | Text input widget (cursor, buffer, horizontal scroll), mouse events, scrollable read-only text view | 🔄 In progress |
 
 ---
 
