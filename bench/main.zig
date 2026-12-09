@@ -17,6 +17,10 @@
 //!   * panelsFromState — the per-frame layout solve + focus stamping
 //!     pass that the README's "Frame layout latency (p99) < 150 µs"
 //!     target is measured against.
+//!   * TextView.draw — a full draw of a log-sized buffer, with and
+//!     without wrap. TextView re-walks the whole text each draw to
+//!     count rows, so this is the scenario that shows how that cost
+//!     scales with buffer size.
 
 const std = @import("std");
 const vaxis = @import("vaxis");
@@ -87,6 +91,62 @@ fn benchPanelsFromState(alloc: std.mem.Allocator, io: std.Io, samples: []u64) !v
     }
 }
 
+// --- Scenario: TextView.draw -----------------------------------------------
+
+// 16 KiB of mixed-length log lines — the demo's log capacity.
+const text_view_bytes: usize = 16 * 1024;
+
+fn fillLogText(buf: []u8) []const u8 {
+    const lines = [_][]const u8{
+        "[00:01.5] http       GET /api/v1/status 200\n",
+        "[00:02.0] cache      retrying upstream request after a 502 from the origin; backoff is 250 ms and this is attempt 2 of 5\n",
+        "[00:02.5] scheduler  heartbeat ok\n",
+    };
+    var len: usize = 0;
+    var i: usize = 0;
+    while (true) : (i += 1) {
+        const line = lines[i % lines.len];
+        if (len + line.len > buf.len) break;
+        @memcpy(buf[len..][0..line.len], line);
+        len += line.len;
+    }
+    return buf[0..len];
+}
+
+fn benchTextView(alloc: std.mem.Allocator, io: std.Io, samples: []u64, wrap: bool) !void {
+    const buf = try alloc.alloc(u8, text_view_bytes);
+    defer alloc.free(buf);
+    const text = fillLogText(buf);
+
+    var screen = try vaxis.Screen.init(alloc, .{
+        .rows = 30, .cols = 120, .x_pixel = 0, .y_pixel = 0,
+    });
+    defer screen.deinit(alloc);
+    const win: vaxis.Window = .{
+        .x_off = 0, .y_off = 0, .parent_x_off = 0, .parent_y_off = 0,
+        .width = 120, .height = 30, .screen = &screen,
+    };
+    // follow pins the view to the last page, so every iteration
+    // counts the whole buffer and renders a full window.
+    var view: zest.TextView(zest.Color) = .{ .wrap = wrap, .follow = true };
+
+    for (samples) |*s| {
+        const start = std.Io.Clock.now(.awake, io);
+        view.draw(win, text, zest.catppuccin_mocha);
+        const end = std.Io.Clock.now(.awake, io);
+        std.mem.doNotOptimizeAway(view.scroll);
+        s.* = @intCast(start.durationTo(end).nanoseconds);
+    }
+}
+
+fn benchTextViewNoWrap(alloc: std.mem.Allocator, io: std.Io, samples: []u64) !void {
+    return benchTextView(alloc, io, samples, false);
+}
+
+fn benchTextViewWrap(alloc: std.mem.Allocator, io: std.Io, samples: []u64) !void {
+    return benchTextView(alloc, io, samples, true);
+}
+
 // --- Harness ----------------------------------------------------------------
 
 const Scenario = struct {
@@ -100,6 +160,16 @@ const scenarios = [_]Scenario{
         .name = "panelsFromState",
         .desc = "demo-shaped layout (3 chrome panes + 2 domains, 6 leaves)",
         .run  = benchPanelsFromState,
+    },
+    .{
+        .name = "TextView.draw (no wrap)",
+        .desc = "16 KiB log, 120x30 window, following the tail",
+        .run  = benchTextViewNoWrap,
+    },
+    .{
+        .name = "TextView.draw (wrap)",
+        .desc = "16 KiB log, 120x30 window, following the tail",
+        .run  = benchTextViewWrap,
     },
 };
 
