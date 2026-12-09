@@ -465,15 +465,6 @@ fn focusSidebarPane(state: *State, pane: anytype) void {
     state.focus.sidebar.set(pane);
 }
 
-/// Format a fraction in [0,1] as "{N}%" into `buf`. Returns the formatted
-/// slice; the buffer's contents stay stable for the slice's lifetime, so
-/// callers pass a State-owned buffer for frame-spanning use.
-///
-/// NaN is coerced to zero before the clamp — `std.math.clamp` propagates
-/// NaN through IEEE 754 and `@intFromFloat(NaN)` is illegal behavior
-/// (UB in ReleaseFast, panic in ReleaseSafe). The same guard the widget
-/// layer uses in `subcell.Discretise.measure` applies to demo code that
-/// crosses the `f32 → int` boundary.
 /// ASCII-fold substring search: returns the index of the first
 /// occurrence of `needle` in `haystack` under ASCII case folding,
 /// or null when there's no match. Empty needle matches at index 0.
@@ -499,6 +490,15 @@ fn asciiIndexOfIgnoreCase(haystack: []const u8, needle: []const u8) ?usize {
     return null;
 }
 
+/// Format a fraction in [0,1] as "{N}%" into `buf`. Returns the formatted
+/// slice; the buffer's contents stay stable for the slice's lifetime, so
+/// callers pass a State-owned buffer for frame-spanning use.
+///
+/// NaN is coerced to zero before the clamp — `std.math.clamp` propagates
+/// NaN through IEEE 754 and `@intFromFloat(NaN)` is illegal behavior
+/// (UB in ReleaseFast, panic in ReleaseSafe). The same guard the widget
+/// layer uses in `subcell.Discretise.measure` applies to demo code that
+/// crosses the `f32 → int` boundary.
 fn fmtPct(buf: []u8, fraction: f32) []const u8 {
     const safe = if (std.math.isNan(fraction)) 0.0 else fraction;
     const pct: u32 = @intFromFloat(std.math.clamp(safe, 0.0, 1.0) * 100.0);
@@ -592,11 +592,6 @@ const showcase_table_rows = [_][]const []const u8{
 
 // --- Draw --------------------------------------------------------------------
 
-/// Widget gallery — each library widget rendered in several
-/// configurations so a reader can see at a glance what the framework
-/// ships. Sections short-circuit if they would exceed `inner.height`
-/// so a small terminal degrades gracefully (top sections show, lower
-/// sections clip).
 /// Widget gallery — each library widget rendered in several
 /// configurations on the terminal's default background so the
 /// colours of the widgets themselves carry the visual. Sections
