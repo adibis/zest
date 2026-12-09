@@ -197,6 +197,17 @@ const RowIterator = struct {
     /// grapheme of a non-empty line, so a character wider than the
     /// row still makes progress (vaxis clips it at the edge).
     fn fitPrefix(self: RowIterator, line: []const u8) usize {
+        // Fast path for the common log / source-text case. Printable
+        // ASCII is one column per byte, and the boundary between two
+        // printable ASCII bytes is always a grapheme break, so a cut
+        // there needs no grapheme segmentation or width lookups. The
+        // cut is only taken when the byte after it is also in the
+        // run: a non-ASCII byte there could be a combining mark that
+        // belongs to the grapheme before the cut.
+        const run = printableAsciiRun(line);
+        if (run == line.len) return @min(line.len, self.wrap_width);
+        if (run > self.wrap_width) return self.wrap_width;
+
         var iter = vaxis.unicode.graphemeIterator(line);
         var col: usize = 0;
         var end: usize = 0;
@@ -207,6 +218,14 @@ const RowIterator = struct {
             end = g.start + g.len;
         }
         return end;
+    }
+
+    /// Length of the leading run of printable ASCII (0x20..0x7e).
+    fn printableAsciiRun(line: []const u8) usize {
+        for (line, 0..) |b, i| {
+            if (b < 0x20 or b > 0x7e) return i;
+        }
+        return line.len;
     }
 
     /// Next logical line: split on '\n', drop a trailing '\r', and
@@ -301,6 +320,20 @@ test "RowIterator: wrap moves a wide char that would straddle the edge" {
 
 test "RowIterator: wrap still progresses when one char is wider than the row" {
     try expectWrapped("中中", 1, &.{ "中", "中" });
+}
+
+test "RowIterator: wrap never splits a combining mark from its base" {
+    // "abe\u{301}" — the accent combines with the 'e' that would
+    // otherwise end row 0 exactly at width 3.
+    try expectWrapped("abe\u{301}cd", 3, &.{ "abe\u{301}", "cd" });
+    // Width 2: the cut falls between 'b' and 'e', both plain ASCII.
+    try expectWrapped("abe\u{301}cd", 2, &.{ "ab", "e\u{301}c", "d" });
+}
+
+test "RowIterator: wrap of mixed ASCII and wide text past the first row" {
+    // The ASCII run is longer than the row, so the first cut is taken
+    // on the fast path; the rest goes through grapheme measurement.
+    try expectWrapped("abcd中e", 3, &.{ "abc", "d中", "e" });
 }
 
 test "RowIterator: count matches the number of wrapped rows" {
