@@ -4,6 +4,8 @@
 //! and a live tick-driven bottom strip.
 //! Tab 1 (Dashboard): system-stats style view with CPU/RAM gauges,
 //! network sparkline, and a process table.
+//! Tab 2 (Log): a growing event log in a scrollable TextView that
+//! follows new lines until the user scrolls back.
 //!
 //! The sidebar uses the built-in Catppuccin palette (Mocha/Latte selected at
 //! runtime from the terminal's reported color scheme); apps that set
@@ -15,7 +17,9 @@
 //!   h/l or ←/→ — switch tab
 //!   Tab        — cycle focus within active domain
 //!   Ctrl-W     — switch domain (Showcase tab)
-//!   j/k or arrows — navigate list / table
+//!   j/k or arrows — navigate list / table / log
+//!   g/G, PgUp/PgDn — top / bottom (and follow), page (Log tab)
+//!   w          — toggle line wrap (Log tab)
 //!   0-4        — jump to sidebar pane (Showcase tab)
 //!   q          — quit
 
@@ -96,6 +100,45 @@ const dashboard_layout = zest.hsplit(.{
 
 const DashboardFocus = zest.Layout.FocusStateType(dashboard_layout);
 
+// Log tab body — the event log fills the tab, with a one-row status
+// strip underneath reporting follow / wrap state. The log sits in a
+// focus domain for the same reason the process table does: so its
+// border picks up the focused style while the tab is active.
+const log_layout = zest.hsplit(.{
+    .children = &.{
+        zest.domain(.{
+            .id        = "body",
+            .direction = zest.Direction.vertical,
+            .size      = .{ .fraction = 1 },
+            .children  = &.{
+                zest.pane(.{ .id = "events", .size = .{ .fraction = 1 } }),
+            },
+        }),
+        zest.pane(.{ .id = "log_status", .size = .{ .fixed = 1 }, .focusable = false }),
+    },
+});
+
+const LogFocus = zest.Layout.FocusStateType(log_layout);
+
+// Byte capacity of the demo's event log. When an append would
+// overflow, the oldest lines are dropped — a bounded log is what a
+// long-running app would keep anyway, and it keeps State fixed-size.
+const log_capacity: usize = 16 * 1024;
+
+// Mock event sources and messages the tick handler cycles through.
+// A few messages are deliberately long so toggling wrap (w) has
+// something to show on a normal-width terminal.
+const log_sources = [_][]const u8{ "scheduler", "worker-1", "worker-2", "http", "cache" };
+const log_messages = [_][]const u8{
+    "job queued",
+    "batch processed in 23 ms",
+    "GET /api/v1/status 200",
+    "cache hit ratio 0.93 over the last 1000 lookups",
+    "retrying upstream request after a 502 from the origin; backoff is 250 ms and this is attempt 2 of 5",
+    "heartbeat ok",
+    "compacted 12 segments into 3, reclaiming 41 MiB of disk; next compaction scheduled in 10 minutes",
+};
+
 // Frame chrome heights — header, tab strip, footer.
 const header_h: u16 = 1;
 const tabs_h:   u16 = 2;
@@ -125,6 +168,12 @@ const tabs = [_]TabSpec{
         .activeFocus = dashboardActiveFocus,
         .draw        = drawDashboardTab,
         .update      = updateDashboardTab,
+    },
+    .{
+        .label       = "Log",
+        .activeFocus = logActiveFocus,
+        .draw        = drawLogTab,
+        .update      = updateLogTab,
     },
 };
 
@@ -315,6 +364,18 @@ const State = struct {
     /// text input on its top inner row.
     search_popup:      zest.Popup(zest.Color),
     search_input:      zest.TextInput(zest.Color, 64),
+    /// Focus state for the log tab.
+    log_focus:         LogFocus,
+    /// Event log text, newline-terminated lines in
+    /// `log_buf[0..log_len]`. Appended to by `.tick`; see
+    /// `appendLog` for how it stays bounded.
+    log_buf:           [log_capacity]u8,
+    log_len:           usize,
+    /// Scroll / wrap / follow state for the log tab's TextView.
+    log_view:          zest.TextView(zest.Color),
+    /// Draw-time scratch for the log status strip. Same lifetime
+    /// rules as the other label buffers.
+    log_status_buf:    [64]u8,
 };
 
 fn activeFocus(state: *State) *zest.FocusStack {
@@ -327,6 +388,54 @@ fn showcaseActiveFocus(state: *State) *zest.FocusStack {
 
 fn dashboardActiveFocus(state: *State) *zest.FocusStack {
     return zest.Layout.focusStateActiveFocus(dashboard_layout, &state.dashboard_focus);
+}
+
+fn logActiveFocus(state: *State) *zest.FocusStack {
+    return zest.Layout.focusStateActiveFocus(log_layout, &state.log_focus);
+}
+
+/// Append `line` plus a newline to the event log. When the buffer
+/// is full, whole lines are dropped from the front until the new
+/// line fits, so the log always starts on a line boundary.
+///
+/// Dropping lines shifts every remaining row up. With wrap off one
+/// line is one row, so the view's scroll offset is pulled back by
+/// the dropped count and a user reading history keeps their place;
+/// with wrap on the row count per line is only known at draw time
+/// and the view drifts by however many rows the dropped lines took.
+fn appendLog(state: *State, line: []const u8) void {
+    const needed = line.len + 1;
+    if (needed > log_capacity) return;
+    var dropped: usize = 0;
+    while (state.log_len + needed > log_capacity) {
+        // The buffer only ever holds newline-terminated lines, so a
+        // full buffer always has a newline to cut at.
+        const nl = std.mem.indexOfScalar(u8, state.log_buf[0..state.log_len], '\n').?;
+        const cut = nl + 1;
+        std.mem.copyForwards(u8, state.log_buf[0 .. state.log_len - cut], state.log_buf[cut..state.log_len]);
+        state.log_len -= cut;
+        dropped += 1;
+    }
+    if (!state.log_view.wrap) state.log_view.scroll -|= dropped;
+    @memcpy(state.log_buf[state.log_len..][0..line.len], line);
+    state.log_buf[state.log_len + line.len] = '\n';
+    state.log_len += needed;
+}
+
+/// Append the next mock event, stamped with the elapsed demo time
+/// derived from the tick counter (100 ms per tick).
+fn appendMockLogLine(state: *State) void {
+    const n = state.tick_counter / 5;
+    const tenths = state.tick_counter;
+    var buf: [256]u8 = undefined;
+    const line = std.fmt.bufPrint(&buf, "[{d:0>2}:{d:0>2}.{d}] {s: <9}  {s}", .{
+        tenths / 600,
+        (tenths / 10) % 60,
+        tenths % 10,
+        log_sources[n % log_sources.len],
+        log_messages[n % log_messages.len],
+    }) catch return;
+    appendLog(state, line);
 }
 
 /// Set the active focus domain to the sidebar and select the
@@ -850,8 +959,10 @@ fn drawHelpPopup(state: *State, win: vaxis.Window, theme: zest.DefaultTheme) voi
     const desc_style: zest.DefaultStyle = .{ .fg = .color_7, .bg = body_bg };
 
     const lines = [_]struct { key: []const u8, desc: []const u8 }{
-        .{ .key = " h / l",   .desc = "Switch tabs (Showcase / Dashboard)"      },
-        .{ .key = " j / k",   .desc = "Navigate the focused list or table"      },
+        .{ .key = " h / l",   .desc = "Switch tabs"                             },
+        .{ .key = " j / k",   .desc = "Navigate the focused list, table or log" },
+        .{ .key = " g / G",   .desc = "Log top / bottom; G resumes following"   },
+        .{ .key = " w",       .desc = "Toggle line wrap (Log tab)"              },
         .{ .key = " Ctrl-W",  .desc = "Switch domain (sidebar / main)"          },
         .{ .key = " 1 - 4",   .desc = "Jump to sidebar pane (Showcase tab)"     },
         .{ .key = " 0",       .desc = "Jump to the main pane (Showcase tab)"    },
@@ -927,6 +1038,27 @@ fn drawDashboardTab(state: *State, content_win: vaxis.Window, theme: zest.Defaul
     drawDashboardNetwork(state, p.network.win, theme);
     const rows = formatProcessRows(state);
     state.dashboard_table.draw(p.processes.win, rows, p.processes.focused, theme);
+}
+
+fn drawLogTab(state: *State, content_win: vaxis.Window, theme: zest.DefaultTheme) void {
+    if (content_win.width == 0 or content_win.height == 0) return;
+
+    const p = zest.Layout.panelsFromState(log_layout, content_win,
+        .{ .x = 0, .y = 0, .width = content_win.width, .height = content_win.height },
+        &state.log_focus);
+
+    const inner = p.events.win.child(.{
+        .border = .{ .where = .all, .style = theme.resolve(border_styles.pick(p.events.focused)) },
+    });
+    state.log_view.draw(inner, state.log_buf[0..state.log_len], theme);
+
+    const log = state.log_buf[0..state.log_len];
+    const status = std.fmt.bufPrint(&state.log_status_buf, " {d} lines  ·  {s}  ·  wrap {s}", .{
+        std.mem.count(u8, log, "\n"),
+        if (state.log_view.follow) "following" else "paused (G to follow)",
+        if (state.log_view.wrap) "on" else "off",
+    }) catch "";
+    zest.Text.draw(p.log_status.win, status, zest.DefaultStyle{ .fg = .color_8 }, theme, .{});
 }
 
 fn drawDashboardOverview(state: *State, win: vaxis.Window, theme: zest.DefaultTheme) void {
@@ -1058,6 +1190,7 @@ fn update(state: *State, event: zest.Event, alloc: std.mem.Allocator) zest.Updat
             state.progress_fraction = @mod(state.progress_fraction + 0.005, 1.0);
             state.spinner.advance();
             state.tick_counter +%= 1;
+            if (state.tick_counter % 5 == 0) appendMockLogLine(state);
             // Shift the showcase history buffer left by one and append the
             // latest sample on the right. Demo simplification — see field doc.
             std.mem.copyForwards(
@@ -1096,6 +1229,17 @@ fn updateDashboardTab(state: *State, key: vaxis.Key) zest.UpdateResult {
         },
         else => return .idle,
     }
+}
+
+fn updateLogTab(state: *State, key: vaxis.Key) zest.UpdateResult {
+    if (key.matches('w', .{})) {
+        state.log_view.wrap = !state.log_view.wrap;
+        return .redraw;
+    }
+    // TextView ignores keys it doesn't know, so a redraw for an
+    // unrecognised key is wasted but harmless.
+    state.log_view.handleKey(key);
+    return .redraw;
 }
 
 fn updateShowcaseTab(state: *State, key: vaxis.Key) zest.UpdateResult {
@@ -1207,7 +1351,13 @@ pub fn main(init: std.process.Init) !void {
             .placeholder_style = .{ .fg = .color_8, .bg = .color_0 },
             .style             = .{ .fg = .color_7, .bg = .color_0 },
         },
+        .log_focus         = zest.Layout.focusStateInit(log_layout),
+        .log_buf           = undefined,
+        .log_len           = 0,
+        .log_view          = .{ .style = .{ .fg = .color_7 }, .follow = true },
+        .log_status_buf    = undefined,
     };
+    appendLog(&state, "[00:00.0] zest       demo started; new events arrive every half second");
 
     try app.run(&state, activeFocus, update, draw, .{
         .tick_interval = .fromMilliseconds(100),
