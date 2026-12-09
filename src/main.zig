@@ -22,6 +22,10 @@
 //!   w          — toggle line wrap (Log tab)
 //!   0-4        — jump to sidebar pane (Showcase tab)
 //!   q          — quit
+//!
+//! Mouse: click a tab label to switch tabs, click a pane to focus it,
+//! click a list / table row to select it, and scroll lists, tables and
+//! the log with the wheel.
 
 const std = @import("std");
 const vaxis = @import("vaxis");
@@ -146,14 +150,15 @@ const footer_h: u16 = 1;
 const chrome_h: u16 = header_h + tabs_h + footer_h;
 
 /// Per-tab dispatch. Adding a tab is one new entry here plus its
-/// three functions — the three switch-on-`state.tab.active` sites
-/// (activeFocus, draw, update) are all driven from this table,
-/// so a fifth or sixth tab is a one-place edit.
+/// four functions — the switch-on-`state.tab.active` sites
+/// (activeFocus, draw, key and mouse routing) are all driven from
+/// this table, so a fifth or sixth tab is a one-place edit.
 const TabSpec = struct {
     label:       []const u8,
     activeFocus: *const fn (*State) *zest.FocusStack,
     draw:        *const fn (*State, vaxis.Window, zest.DefaultTheme) void,
     update:      *const fn (*State, vaxis.Key) zest.UpdateResult,
+    mouse:       *const fn (*State, vaxis.Mouse) zest.UpdateResult,
 };
 
 const tabs = [_]TabSpec{
@@ -162,18 +167,21 @@ const tabs = [_]TabSpec{
         .activeFocus = showcaseActiveFocus,
         .draw        = drawShowcaseTab,
         .update      = updateShowcaseTab,
+        .mouse       = mouseShowcaseTab,
     },
     .{
         .label       = "Dashboard",
         .activeFocus = dashboardActiveFocus,
         .draw        = drawDashboardTab,
         .update      = updateDashboardTab,
+        .mouse       = mouseDashboardTab,
     },
     .{
         .label       = "Log",
         .activeFocus = logActiveFocus,
         .draw        = drawLogTab,
         .update      = updateLogTab,
+        .mouse       = mouseLogTab,
     },
 };
 
@@ -364,6 +372,10 @@ const State = struct {
     /// text input on its top inner row.
     search_popup:      zest.Popup(zest.Color),
     search_input:      zest.TextInput(zest.Color, 64),
+    /// Screen region the active tab's content was last drawn into.
+    /// Mouse handlers pass it to `Layout.paneAt` to find the pane
+    /// under the pointer, since update has no window to ask.
+    content_area:      zest.HitArea,
     /// Focus state for the log tab.
     log_focus:         LogFocus,
     /// Event log text, newline-terminated lines in
@@ -902,6 +914,7 @@ fn draw(state: *State, win: vaxis.Window) void {
 
     // Active tab content — dispatch through the `tabs` table so
     // adding a tab is one entry, not three edits.
+    state.content_area = zest.HitArea.of(content_win);
     tabs[state.tab.active].draw(state, content_win, theme);
 
     // Footer: spinner glyph at col 0, keybindings hint two cols over.
@@ -1177,6 +1190,13 @@ fn update(state: *State, event: zest.Event, alloc: std.mem.Allocator) zest.Updat
             // Per-tab content routing — same dispatch as draw.
             return tabs[state.tab.active].update(state, key);
         },
+        .mouse => |mouse| {
+            // Popups are modal for the mouse as for the keyboard: the
+            // tab content underneath doesn't react while one is open.
+            if (state.search_popup.is_open or state.help_popup.is_open) return .idle;
+            if (state.tab.handleMouse(mouse)) return .redraw;
+            return tabs[state.tab.active].mouse(state, mouse);
+        },
         .winsize, .focus_changed => return .redraw,
         .color_scheme => |cs| {
             state.color_scheme = cs;
@@ -1229,6 +1249,39 @@ fn updateDashboardTab(state: *State, key: vaxis.Key) zest.UpdateResult {
         },
         else => return .idle,
     }
+}
+
+/// Left presses focus the pane under the pointer. Shared by every
+/// tab's mouse handler; returns whether focus moved so the caller
+/// can fold it into its redraw decision.
+fn focusClickedPane(
+    comptime layout: type,
+    focus: *zest.Layout.FocusStateType(layout),
+    area: zest.HitArea,
+    mouse: vaxis.Mouse,
+) bool {
+    if (mouse.button != .left or mouse.type != .press) return false;
+    const pane = zest.Layout.paneAt(layout, area, mouse) orelse return false;
+    return zest.Layout.focusStateFocusPane(layout, focus, pane);
+}
+
+fn mouseShowcaseTab(state: *State, mouse: vaxis.Mouse) zest.UpdateResult {
+    const focused = focusClickedPane(showcase_layout, &state.focus, state.content_area, mouse);
+    const list_hit = state.files_list.handleMouse(mouse, files_items.len);
+    const table_hit = state.showcase_table.handleMouse(mouse, showcase_table_rows.len);
+    return if (focused or list_hit or table_hit) .redraw else .idle;
+}
+
+fn mouseDashboardTab(state: *State, mouse: vaxis.Mouse) zest.UpdateResult {
+    const focused = focusClickedPane(dashboard_layout, &state.dashboard_focus, state.content_area, mouse);
+    const table_hit = state.dashboard_table.handleMouse(mouse, processes.len);
+    return if (focused or table_hit) .redraw else .idle;
+}
+
+fn mouseLogTab(state: *State, mouse: vaxis.Mouse) zest.UpdateResult {
+    const focused = focusClickedPane(log_layout, &state.log_focus, state.content_area, mouse);
+    const scrolled = state.log_view.handleMouse(mouse);
+    return if (focused or scrolled) .redraw else .idle;
 }
 
 fn updateLogTab(state: *State, key: vaxis.Key) zest.UpdateResult {
@@ -1351,6 +1404,7 @@ pub fn main(init: std.process.Init) !void {
             .placeholder_style = .{ .fg = .color_8, .bg = .color_0 },
             .style             = .{ .fg = .color_7, .bg = .color_0 },
         },
+        .content_area      = .{},
         .log_focus         = zest.Layout.focusStateInit(log_layout),
         .log_buf           = undefined,
         .log_len           = 0,
@@ -1361,5 +1415,6 @@ pub fn main(init: std.process.Init) !void {
 
     try app.run(&state, activeFocus, update, draw, .{
         .tick_interval = .fromMilliseconds(100),
+        .mouse         = true,
     });
 }
