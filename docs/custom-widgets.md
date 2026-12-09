@@ -96,7 +96,8 @@ Conventions:
   `TitleBar.TitleOpts`.
 - **`*Self` only when needed.** `self: Self` (const) is the default;
   use `*Self` when the widget mutates state during draw (`Table`
-  adjusts `scroll_offset`, for example).
+  adjusts `scroll_offset`, for example, and every mouse-aware
+  widget records its `HitArea`).
 - **Return type is usually `void`, but widgets that render *chrome
   around caller content* return `?vaxis.Window`** — the inner body
   window the caller draws into, or `null` when there isn't room.
@@ -143,6 +144,41 @@ The split between `handleKey` (mutates state from `update`) and
 `draw` (renders state into a window) is enforced by which function
 the framework passes the window to. Calling `print()` from
 `handleKey` is impossible because there is no window in scope.
+
+---
+
+## `handleMouse` signature
+
+```zig
+pub fn handleMouse(self: *Self, mouse: vaxis.Mouse, ...trailing args...) bool
+```
+
+Mouse events reach the app through `update` (once it passes
+`.mouse = true` in `RunOpts`), which has no window — so a widget
+can't hit-test against the geometry it is about to be drawn with.
+It hit-tests against where it was *last* drawn instead:
+
+- Carry an `area: zest.HitArea = .{}` field.
+- Set it on the first line of `draw`, before the zero-size guard:
+  `self.area = HitArea.of(win);`. A zero-size area never hits, so
+  a widget squeezed out of the layout stops taking clicks.
+- In `handleMouse`, `self.area.hit(mouse)` returns the pointer's
+  position relative to the widget's top-left cell, or `null` when
+  it landed elsewhere.
+
+Return `true` when the pointer was over the widget and the event
+was one it handles — a press on an empty row of a list counts, even
+though nothing changes. Apps use the result to decide whether to
+redraw and, typically, to focus the widget's pane. Trailing args
+mirror `handleKey`: `List` and `Table` take the item / row count.
+
+Check `mouse.type == .press` for clicks: with reporting on, the
+terminal also sends releases, drags and plain motion, and a handler
+that acts on every left-button event would fire twice per click.
+Wheel ticks arrive as presses of `.wheel_up` / `.wheel_down`.
+
+For layout-level hit-testing (which pane did the user click?), see
+`Layout.paneAt` and `Layout.focusStateFocusPane`.
 
 ---
 
@@ -237,7 +273,8 @@ edge cases specific to the widget.
 
 - `src/widgets/example_toggle.zig` — minimal worked example.
 - `src/widgets/progress.zig` — opts-struct pattern + label overlay.
-- `src/widgets/table.zig` — `handleKey`, scroll state, `*Self` draw.
+- `src/widgets/table.zig` — `handleKey`, `handleMouse`, scroll state,
+  `*Self` draw.
 - The "Core Ideas" section of [`README.md`](../README.md) — the
   framework-wide invariants (focus stamping, frame arena, focus
   domains) that custom widgets compose with.
