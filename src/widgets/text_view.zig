@@ -27,6 +27,11 @@
 //! so the last row can never scroll above the bottom of the window —
 //! callers may set it freely (including to `std.math.maxInt(usize)`
 //! for "jump to end") and the next draw lands it on a valid value.
+//! The clamp needs the total row count, so every draw walks the
+//! whole text: cost scales with the text, not the window (see the
+//! TextView scenarios in `bench/`). Apps showing very large texts
+//! pass the window of lines worth showing rather than the whole
+//! buffer.
 //!
 //! `handleKey` covers the pager vocabulary:
 //!
