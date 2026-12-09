@@ -46,9 +46,13 @@
 //! up with any key releases it, so the user can read back through
 //! history without being yanked to the bottom by the next append;
 //! G / End re-engages it.
+//!
+//! `handleMouse` scrolls with the wheel, `wheel_rows` rows per tick,
+//! and releases `follow` on wheel-up the same way the keys do.
 
 const std = @import("std");
 const vaxis = @import("vaxis");
+const HitArea = @import("../core/hit.zig").HitArea;
 const theme_mod = @import("../core/theme.zig");
 const Style = theme_mod.Style;
 const Theme = theme_mod.Theme;
@@ -67,6 +71,13 @@ pub fn TextView(comptime C: type) type {
         /// Pin the view to the last rows on every draw. Cleared by
         /// any upward scroll key, set again by G / End.
         follow: bool = false,
+        /// Rows scrolled per mouse-wheel tick. Three is the common
+        /// terminal and editor default: fast enough to cover a long
+        /// log, slow enough to keep the reader's place.
+        wheel_rows: u16 = 3,
+        /// Screen region of the last draw, for handleMouse. Written
+        /// by `draw`; apps don't set it.
+        area: HitArea = .{},
         /// Window height seen by the last draw. PageUp / PageDown
         /// scroll by this many rows; apps don't set it directly.
         /// Zero until the first draw, in which case paging moves
@@ -98,12 +109,29 @@ pub fn TextView(comptime C: type) type {
             }
         }
 
+        /// Scroll on mouse-wheel ticks over the view. Returns true when
+        /// the event was a wheel tick inside the view's area; clicks and
+        /// motion are left to the caller (typically to focus the pane).
+        pub fn handleMouse(self: *Self, mouse: vaxis.Mouse) bool {
+            _ = self.area.hit(mouse) orelse return false;
+            switch (mouse.button) {
+                .wheel_down => self.scroll +|= self.wheel_rows,
+                .wheel_up => {
+                    self.scroll -|= self.wheel_rows;
+                    self.follow = false;
+                },
+                else => return false,
+            }
+            return true;
+        }
+
         /// Render the rows of `text` starting at `scroll` into `win`.
         /// Clamps `scroll` against the row count and window height
         /// before rendering, so an out-of-range value set by the
         /// caller (or by a key handler that ran without knowing the
         /// row count) is corrected here.
         pub fn draw(self: *Self, win: vaxis.Window, text: []const u8, theme: Theme(C)) void {
+            self.area = HitArea.of(win);
             if (win.width == 0 or win.height == 0) return;
             self.view_height = win.height;
             const rows_init: RowIterator = .{
@@ -494,4 +522,35 @@ test "TextView.handleKey: downward keys leave follow alone" {
     v.handleKey(.{ .codepoint = 'j' });
     v.handleKey(.{ .codepoint = vaxis.Key.page_down });
     try std.testing.expect(v.follow);
+}
+
+fn wheel(col: i16, row: i16, button: vaxis.Mouse.Button) vaxis.Mouse {
+    return .{ .col = col, .row = row, .button = button, .mods = .{}, .type = .press };
+}
+
+test "TextView.handleMouse: wheel scrolls by wheel_rows and wheel-up releases follow" {
+    var screen = try vaxis.Screen.init(std.testing.allocator, .{
+        .rows = 3, .cols = 5, .x_pixel = 0, .y_pixel = 0,
+    });
+    defer screen.deinit(std.testing.allocator);
+    var v: TextView(Color) = .{ .follow = true };
+    v.draw(makeWin(&screen, 5, 3), "", catppuccin_mocha);
+    try std.testing.expect(v.handleMouse(wheel(1, 1, .wheel_down)));
+    try std.testing.expectEqual(@as(usize, 3), v.scroll);
+    try std.testing.expect(v.follow);
+    try std.testing.expect(v.handleMouse(wheel(1, 1, .wheel_up)));
+    try std.testing.expectEqual(@as(usize, 0), v.scroll);
+    try std.testing.expect(!v.follow);
+}
+
+test "TextView.handleMouse: ignores clicks and wheel ticks outside the view" {
+    var screen = try vaxis.Screen.init(std.testing.allocator, .{
+        .rows = 4, .cols = 5, .x_pixel = 0, .y_pixel = 0,
+    });
+    defer screen.deinit(std.testing.allocator);
+    var v: TextView(Color) = .{};
+    v.draw(makeWin(&screen, 5, 4).child(.{ .height = 2 }), "", catppuccin_mocha);
+    try std.testing.expect(!v.handleMouse(wheel(0, 3, .wheel_down)));
+    try std.testing.expect(!v.handleMouse(wheel(0, 0, .left)));
+    try std.testing.expectEqual(@as(usize, 0), v.scroll);
 }
