@@ -335,6 +335,34 @@ pub const Layout = struct {
         };
     }
 
+    /// Moves focus to `pane`: makes its domain the active one and
+    /// selects the pane inside that domain's ring. Returns false and
+    /// leaves focus untouched when the pane can't take focus — it is
+    /// declared `focusable = false`, or sits outside every domain and
+    /// so has no ring to join. Pairs with paneAt for click-to-focus:
+    ///
+    ///     if (Layout.paneAt(layout, area, mouse)) |pane|
+    ///         _ = Layout.focusStateFocusPane(layout, &state.focus, pane);
+    pub fn focusStateFocusPane(
+        comptime Blueprint: type,
+        fs: *FocusStateType(Blueprint),
+        pane: PaneIdType(Blueprint),
+    ) bool {
+        const focusables   = comptime leafFocusable(Blueprint);
+        const domain_ids   = comptime leafDomains(Blueprint);
+        const domain_fidxs = comptime leafDomainFocusableIndices(Blueprint);
+        switch (pane) {
+            inline else => |tag| {
+                const i = @intFromEnum(tag);
+                const dom = comptime domain_ids[i];
+                if (comptime (!focusables[i] or dom.len == 0)) return false;
+                fs.active_domain = @field(DomainIdType(Blueprint), dom);
+                @field(fs, dom).stack.set(domain_fidxs[i]);
+                return true;
+            },
+        }
+    }
+
     /// Solves Blueprint's layout within bounds and returns a named struct of
     /// Panels, one per leaf pane. Each Panel carries the resolved vaxis.Window
     /// and a focused bool stamped from ctx.
@@ -1210,4 +1238,75 @@ test "Layout.PaneIdType: lists every pane, non-focusable included" {
     try std.testing.expectEqual(@as(usize, 2), fields.len);
     try std.testing.expectEqualStrings("a", fields[0].name);
     try std.testing.expectEqualStrings("b", fields[1].name);
+}
+
+test "Layout.focusStateFocusPane: switches domain and selects the pane" {
+    const p  = @import("../layout/blueprint.zig").pane;
+    const vs = @import("../layout/blueprint.zig").vsplit;
+    const d  = @import("../layout/blueprint.zig").domain;
+    const Direction = @import("../layout/blueprint.zig").Direction;
+    const B = vs(.{
+        .children = &.{
+            d(.{
+                .id        = "left",
+                .direction = Direction.vertical,
+                .size      = .{ .fraction = 1 },
+                .children  = &.{
+                    p(.{ .id = "a", .size = .{ .fraction = 1 } }),
+                    p(.{ .id = "chrome", .size = .{ .fixed = 1 }, .focusable = false }),
+                    p(.{ .id = "b", .size = .{ .fraction = 1 } }),
+                },
+            }),
+            d(.{
+                .id        = "right",
+                .direction = Direction.vertical,
+                .size      = .{ .fraction = 1 },
+                .children  = &.{
+                    p(.{ .id = "c", .size = .{ .fraction = 1 } }),
+                    p(.{ .id = "e", .size = .{ .fraction = 1 } }),
+                },
+            }),
+            p(.{ .id = "loose", .size = .{ .fixed = 3 } }),
+        },
+    });
+    var fs = Layout.focusStateInit(B);
+
+    try std.testing.expect(Layout.focusStateFocusPane(B, &fs, .e));
+    try std.testing.expectEqual(.right, fs.active_domain);
+    try std.testing.expect(fs.right.is(.e));
+
+    // "b" is the second focusable pane in "left" — the non-focusable
+    // chrome pane between a and b must not shift its index.
+    try std.testing.expect(Layout.focusStateFocusPane(B, &fs, .b));
+    try std.testing.expectEqual(.left, fs.active_domain);
+    try std.testing.expect(fs.left.is(.b));
+    // The other domain keeps its own selection.
+    try std.testing.expect(fs.right.is(.e));
+}
+
+test "Layout.focusStateFocusPane: refuses panes that cannot take focus" {
+    const p  = @import("../layout/blueprint.zig").pane;
+    const vs = @import("../layout/blueprint.zig").vsplit;
+    const d  = @import("../layout/blueprint.zig").domain;
+    const Direction = @import("../layout/blueprint.zig").Direction;
+    const B = vs(.{
+        .children = &.{
+            d(.{
+                .id        = "main",
+                .direction = Direction.vertical,
+                .size      = .{ .fraction = 1 },
+                .children  = &.{
+                    p(.{ .id = "a", .size = .{ .fraction = 1 } }),
+                    p(.{ .id = "b", .size = .{ .fraction = 1 } }),
+                    p(.{ .id = "status", .size = .{ .fixed = 1 }, .focusable = false }),
+                },
+            }),
+            p(.{ .id = "loose", .size = .{ .fixed = 3 } }),
+        },
+    });
+    var fs = Layout.focusStateInit(B);
+    fs.main.set(.b);
+    try std.testing.expect(!Layout.focusStateFocusPane(B, &fs, .status));
+    try std.testing.expect(!Layout.focusStateFocusPane(B, &fs, .loose));
+    try std.testing.expect(fs.main.is(.b));
 }
