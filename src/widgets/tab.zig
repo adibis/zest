@@ -19,9 +19,14 @@
 //! style, so the strip reads correctly even when the text style
 //! difference alone isn't distinctive (NO_COLOR, monochrome
 //! terminal).
+//!
+//! `handleMouse` switches to the tab whose label was clicked. draw
+//! records the strip's screen area for it, which is why draw takes
+//! `*Self` even though rendering itself reads nothing back.
 
 const std = @import("std");
 const vaxis = @import("vaxis");
+const HitArea = @import("../core/hit.zig").HitArea;
 const theme_mod = @import("../core/theme.zig");
 const Style = theme_mod.Style;
 const Theme = theme_mod.Theme;
@@ -39,8 +44,35 @@ pub fn Tab(comptime C: type) type {
         active_style:   Style(C) = .{},
         /// Style applied to inactive tabs and inter-tab gaps.
         inactive_style: Style(C) = .{},
+        /// Screen region of the last draw, for handleMouse. Written
+        /// by `draw`; apps don't set it.
+        area:           HitArea = .{},
 
         const Self = @This();
+
+        /// Switch to the tab whose label was left-clicked. A label's
+        /// hit span is its padded strip (`" label "`), matching the
+        /// cells draw paints in the label's style and the underline
+        /// beneath them; presses on the gap between labels, past the
+        /// last label, or on the underline row miss. Returns true
+        /// when a label was clicked, including the already-active one.
+        pub fn handleMouse(self: *Self, mouse: vaxis.Mouse) bool {
+            if (mouse.button != .left or mouse.type != .press) return false;
+            const at = self.area.hit(mouse) orelse return false;
+            if (at.row != 0) return false;
+            // Walk the same geometry draw lays down: one pad column,
+            // the label, one pad column, then a one-column gap.
+            var x: usize = 0;
+            for (self.labels, 0..) |label, i| {
+                const end = x + label.len + 2;
+                if (at.col >= x and at.col < end) {
+                    self.active = i;
+                    return true;
+                }
+                x = end + 1;
+            }
+            return false;
+        }
 
         /// Move the active tab in response to a keypress. Recognised
         /// keys are number keys `1`-`9` (jump to that tab index),
@@ -79,7 +111,8 @@ pub fn Tab(comptime C: type) type {
         /// column per byte (ASCII); debug builds assert each byte is
         /// < 0x80, matching the lifetime/encoding contract the other
         /// label-rendering widgets carry.
-        pub fn draw(self: Self, win: vaxis.Window, theme: Theme(C)) void {
+        pub fn draw(self: *Self, win: vaxis.Window, theme: Theme(C)) void {
+            self.area = HitArea.of(win);
             if (win.width == 0 or win.height == 0) return;
             if (self.labels.len == 0) return;
 
@@ -172,7 +205,7 @@ test "Tab.draw: labels render left-to-right with single-space padding" {
     defer screen.deinit(std.testing.allocator);
     const win = makeWin(&screen, 20, 1);
     const labels = [_][]const u8{ "Demo", "Dash" };
-    const t: Tab(Color) = .{ .labels = &labels };
+    var t: Tab(Color) = .{ .labels = &labels };
     t.draw(win, catppuccin_mocha);
     // " Demo " " Dash " — each label is padded by 1 space, gap of 1
     // between tabs.
@@ -198,7 +231,7 @@ test "Tab.draw: active tab uses active_style" {
     defer screen.deinit(std.testing.allocator);
     const win = makeWin(&screen, 20, 1);
     const labels = [_][]const u8{ "A", "B" };
-    const t: Tab(Color) = .{
+    var t: Tab(Color) = .{
         .labels         = &labels,
         .active         = 1,
         .active_style   = .{ .fg = .color_4, .text = .{ .bold = true } },
@@ -222,7 +255,7 @@ test "Tab.draw: labels exceeding width truncate at the right edge" {
     defer screen.deinit(std.testing.allocator);
     const win = makeWin(&screen, 6, 1);
     const labels = [_][]const u8{ "Long", "Tail" };
-    const t: Tab(Color) = .{ .labels = &labels };
+    var t: Tab(Color) = .{ .labels = &labels };
     t.draw(win, catppuccin_mocha);
     // " Long " fits in 6 cols; "Tail" doesn't fit at all.
     try std.testing.expectEqualStrings(" ", screen.readCell(0, 0).?.char.grapheme);
@@ -239,7 +272,7 @@ test "Tab.draw: zero labels is a safe no-op" {
     });
     defer screen.deinit(std.testing.allocator);
     const win = makeWin(&screen, 4, 1);
-    const t: Tab(Color) = .{ .labels = &.{} };
+    var t: Tab(Color) = .{ .labels = &.{} };
     t.draw(win, catppuccin_mocha);
     try std.testing.expectEqualStrings(" ", screen.readCell(0, 0).?.char.grapheme);
 }
@@ -251,7 +284,7 @@ test "Tab.draw: zero-width window does not panic" {
     defer screen.deinit(std.testing.allocator);
     const win = makeWin(&screen, 0, 1);
     const labels = [_][]const u8{"X"};
-    const t: Tab(Color) = .{ .labels = &labels };
+    var t: Tab(Color) = .{ .labels = &labels };
     t.draw(win, catppuccin_mocha);
     try std.testing.expectEqualStrings(" ", screen.readCell(0, 0).?.char.grapheme);
 }
@@ -263,7 +296,7 @@ test "Tab.draw: active tab gets a ▔ underline on row 1" {
     defer screen.deinit(std.testing.allocator);
     const win = makeWin(&screen, 16, 2);
     const labels = [_][]const u8{ "Demo", "Dash" };
-    const t: Tab(Color) = .{ .labels = &labels, .active = 1 };
+    var t: Tab(Color) = .{ .labels = &labels, .active = 1 };
     t.draw(win, catppuccin_mocha);
     // "Demo" tab is at cols 0-5 (padding+text+padding), gap at 6,
     // "Dash" tab is at cols 7-12. Active = 1 → underline at 7-12.
@@ -281,7 +314,7 @@ test "Tab.draw: 1-row window skips the underline silently" {
     defer screen.deinit(std.testing.allocator);
     const win = makeWin(&screen, 8, 1);
     const labels = [_][]const u8{"X"};
-    const t: Tab(Color) = .{ .labels = &labels };
+    var t: Tab(Color) = .{ .labels = &labels };
     t.draw(win, catppuccin_mocha);
     // Just the strip on row 0; nothing on row 1 because the window
     // is only 1 row tall.
@@ -295,7 +328,7 @@ test "Tab.draw: underline carries active_style fg" {
     defer screen.deinit(std.testing.allocator);
     const win = makeWin(&screen, 6, 2);
     const labels = [_][]const u8{"X"};
-    const t: Tab(Color) = .{
+    var t: Tab(Color) = .{
         .labels       = &labels,
         .active_style = .{ .fg = .color_4 },
     };
@@ -397,11 +430,54 @@ test "Tab(C): works with a user-defined color enum" {
     defer screen.deinit(std.testing.allocator);
     const win = makeWin(&screen, 10, 1);
     const labels = [_][]const u8{"X"};
-    const t: Tab(AppColor) = .{
+    var t: Tab(AppColor) = .{
         .labels       = &labels,
         .active_style = .{ .fg = .accent },
     };
     t.draw(win, app_theme);
     const want_fg: vaxis.Color = .{ .index = 4 };
     try std.testing.expectEqual(want_fg, screen.readCell(0, 0).?.style.fg);
+}
+
+fn click(col: i16, row: i16) vaxis.Mouse {
+    return .{ .col = col, .row = row, .button = .left, .mods = .{}, .type = .press };
+}
+
+test "Tab.handleMouse: clicking a label, padding included, activates it" {
+    var screen = try vaxis.Screen.init(std.testing.allocator, .{
+        .rows = 3, .cols = 30, .x_pixel = 0, .y_pixel = 0,
+    });
+    defer screen.deinit(std.testing.allocator);
+    const labels = [_][]const u8{ "Demo", "Dash", "Log" };
+    var t: Tab(Color) = .{ .labels = &labels };
+    // Strip drawn on screen row 1, starting at column 2:
+    // " Demo " at cols 2-7, gap at 8, " Dash " at 9-14, gap 15, " Log " 16-20.
+    t.draw(makeWin(&screen, 30, 3).child(.{ .x_off = 2, .y_off = 1, .height = 2 }), catppuccin_mocha);
+    try std.testing.expect(t.handleMouse(click(9, 1)));
+    try std.testing.expectEqual(@as(usize, 1), t.active);
+    try std.testing.expect(t.handleMouse(click(20, 1)));
+    try std.testing.expectEqual(@as(usize, 2), t.active);
+    try std.testing.expect(t.handleMouse(click(2, 1)));
+    try std.testing.expectEqual(@as(usize, 0), t.active);
+    // Clicking the already-active tab still reports a hit.
+    try std.testing.expect(t.handleMouse(click(5, 1)));
+    try std.testing.expectEqual(@as(usize, 0), t.active);
+}
+
+test "Tab.handleMouse: gaps, trailing space, the underline row and other buttons miss" {
+    var screen = try vaxis.Screen.init(std.testing.allocator, .{
+        .rows = 2, .cols = 30, .x_pixel = 0, .y_pixel = 0,
+    });
+    defer screen.deinit(std.testing.allocator);
+    const labels = [_][]const u8{ "A", "B" };
+    var t: Tab(Color) = .{ .labels = &labels, .active = 1 };
+    // " A " at 0-2, gap at 3, " B " at 4-6.
+    t.draw(makeWin(&screen, 30, 2), catppuccin_mocha);
+    try std.testing.expect(!t.handleMouse(click(3, 0)));
+    try std.testing.expect(!t.handleMouse(click(7, 0)));
+    try std.testing.expect(!t.handleMouse(click(1, 1)));
+    var right = click(1, 0);
+    right.button = .right;
+    try std.testing.expect(!t.handleMouse(right));
+    try std.testing.expectEqual(@as(usize, 1), t.active);
 }
