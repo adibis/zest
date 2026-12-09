@@ -7,9 +7,13 @@
 //! Navigation (moveDown, moveUp) updates selected only. Scroll tracking
 //! is deferred to draw(), which calls ensureVisible() before rendering so
 //! selected is always in the visible window.
+//!
+//! handleMouse selects the clicked row and moves the selection with the
+//! wheel. It hit-tests against `area`, which draw() refreshes each frame.
 
 const std = @import("std");
 const vaxis = @import("vaxis");
+const HitArea    = @import("../core/hit.zig").HitArea;
 const theme_mod  = @import("../core/theme.zig");
 const Color      = theme_mod.Color;
 const Style      = theme_mod.Style;
@@ -27,6 +31,9 @@ pub fn List(comptime C: type) type {
         /// Color token bindings for selection highlight. Set at construction;
         /// defaults to all-null (terminal default for all roles).
         widget_theme: WidgetTheme(C) = .{},
+        /// Screen region of the last draw, for handleMouse. Written by
+        /// draw(); apps don't set it.
+        area:         HitArea      = .{},
 
         const Self = @This();
 
@@ -60,6 +67,7 @@ pub fn List(comptime C: type) type {
             focused: bool,
             theme: Theme(C),
         ) void {
+            self.area = HitArea.of(win);
             if (win.height == 0) return;
             self.ensureVisible(win.height);
             const visible_end = @min(items.len, self.scroll + @as(usize, win.height));
@@ -87,6 +95,28 @@ pub fn List(comptime C: type) type {
                 'k', vaxis.Key.up   => self.moveUp(),
                 else                => {},
             }
+        }
+
+        /// Handle a mouse event. A left press on a row selects it; the
+        /// wheel moves the selection one item per tick, the same as
+        /// j / k. Returns true when the pointer was over the list and
+        /// the event was one of these, so the caller knows to redraw
+        /// (and, typically, to focus the list's pane). Presses below the
+        /// last item still return true — they landed on the list — but
+        /// leave the selection alone.
+        pub fn handleMouse(self: *Self, mouse: vaxis.Mouse, item_count: usize) bool {
+            const at = self.area.hit(mouse) orelse return false;
+            switch (mouse.button) {
+                .wheel_up   => self.moveUp(),
+                .wheel_down => self.moveDown(item_count),
+                .left => {
+                    if (mouse.type != .press) return false;
+                    const index = self.scroll + at.row;
+                    if (index < item_count) self.selected = index;
+                },
+                else => return false,
+            }
+            return true;
         }
 
         /// Clamp selected and scroll to remain valid for a new item count.
@@ -295,4 +325,67 @@ test "List.draw: empty slice does not panic" {
     // Screen cells remain at their init default — no bold, no accent background.
     try std.testing.expect(!screen.readCell(0, 0).?.style.bold);
     try std.testing.expectEqual(vaxis.Color.default, screen.readCell(0, 0).?.style.bg);
+}
+
+fn mouseAt(col: i16, row: i16, button: vaxis.Mouse.Button, kind: vaxis.Mouse.Type) vaxis.Mouse {
+    return .{ .col = col, .row = row, .button = button, .mods = .{}, .type = kind };
+}
+
+test "List.handleMouse: left press selects the clicked row, offset by scroll" {
+    var screen = try vaxis.Screen.init(std.testing.allocator, .{
+        .rows = 6, .cols = 10, .x_pixel = 0, .y_pixel = 0,
+    });
+    defer screen.deinit(std.testing.allocator);
+    const root = makeWin(&screen, 10, 6);
+    // List drawn 2 rows down, 3 rows tall, scrolled by 2.
+    const win = root.child(.{ .y_off = 2, .height = 3 });
+    var l: List(Color) = .{ .selected = 2, .scroll = 2 };
+    const items = [_][]const u8{ "a", "b", "c", "d", "e", "f" };
+    l.draw(win, &items, true, catppuccin_mocha);
+    try std.testing.expect(l.handleMouse(mouseAt(1, 3, .left, .press), items.len));
+    try std.testing.expectEqual(@as(usize, 3), l.selected); // row 1 of the window + scroll 2
+}
+
+test "List.handleMouse: press below the last item hits but keeps the selection" {
+    var screen = try vaxis.Screen.init(std.testing.allocator, .{
+        .rows = 5, .cols = 10, .x_pixel = 0, .y_pixel = 0,
+    });
+    defer screen.deinit(std.testing.allocator);
+    var l: List(Color) = .{ .selected = 1 };
+    l.draw(makeWin(&screen, 10, 5), &.{ "a", "b" }, true, catppuccin_mocha);
+    try std.testing.expect(l.handleMouse(mouseAt(0, 4, .left, .press), 2));
+    try std.testing.expectEqual(@as(usize, 1), l.selected);
+}
+
+test "List.handleMouse: wheel moves the selection like j / k" {
+    var screen = try vaxis.Screen.init(std.testing.allocator, .{
+        .rows = 3, .cols = 10, .x_pixel = 0, .y_pixel = 0,
+    });
+    defer screen.deinit(std.testing.allocator);
+    var l: List(Color) = .{};
+    l.draw(makeWin(&screen, 10, 3), &.{ "a", "b", "c" }, true, catppuccin_mocha);
+    try std.testing.expect(l.handleMouse(mouseAt(0, 0, .wheel_down, .press), 3));
+    try std.testing.expect(l.handleMouse(mouseAt(0, 0, .wheel_down, .press), 3));
+    try std.testing.expectEqual(@as(usize, 2), l.selected);
+    try std.testing.expect(l.handleMouse(mouseAt(0, 0, .wheel_up, .press), 3));
+    try std.testing.expectEqual(@as(usize, 1), l.selected);
+}
+
+test "List.handleMouse: events outside the list, releases and motion are ignored" {
+    var screen = try vaxis.Screen.init(std.testing.allocator, .{
+        .rows = 4, .cols = 10, .x_pixel = 0, .y_pixel = 0,
+    });
+    defer screen.deinit(std.testing.allocator);
+    const win = makeWin(&screen, 10, 4).child(.{ .height = 2 });
+    var l: List(Color) = .{};
+    l.draw(win, &.{ "a", "b", "c" }, true, catppuccin_mocha);
+    try std.testing.expect(!l.handleMouse(mouseAt(0, 3, .left, .press), 3));
+    try std.testing.expect(!l.handleMouse(mouseAt(0, 1, .left, .release), 3));
+    try std.testing.expect(!l.handleMouse(mouseAt(0, 1, .none, .motion), 3));
+    try std.testing.expectEqual(@as(usize, 0), l.selected);
+}
+
+test "List.handleMouse: before the first draw nothing hits" {
+    var l: List(Color) = .{};
+    try std.testing.expect(!l.handleMouse(mouseAt(0, 0, .left, .press), 3));
 }
