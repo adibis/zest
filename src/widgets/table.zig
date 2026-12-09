@@ -23,12 +23,16 @@
 //! keys; `draw` then keeps the selected row in view by adjusting
 //! `scroll_offset` (the split is so handleKey can run inside
 //! update() without knowing the window height).
+//!
+//! `handleMouse` selects the clicked data row and moves the selection
+//! with the wheel, hit-testing against the `area` draw records.
 
 const std = @import("std");
 const vaxis = @import("vaxis");
 const theme_mod = @import("../core/theme.zig");
 const size_mod  = @import("../layout/size.zig");
 const paint     = @import("../core/paint.zig");
+const HitArea   = @import("../core/hit.zig").HitArea;
 const Style       = theme_mod.Style;
 const Theme       = theme_mod.Theme;
 const WidgetTheme = theme_mod.WidgetTheme;
@@ -86,6 +90,9 @@ pub fn Table(comptime C: type) type {
         /// Adjusted by `draw` (which knows the window height) to keep
         /// the selected row visible.
         scroll_offset: usize = 0,
+        /// Screen region of the last draw, for handleMouse. Written
+        /// by `draw`; apps don't set it.
+        area:          HitArea = .{},
 
         const Self = @This();
 
@@ -106,6 +113,33 @@ pub fn Table(comptime C: type) type {
             }
         }
 
+        /// Handle a mouse event. A left press on a data row selects it;
+        /// the wheel moves the selection one row per tick, like j / k.
+        /// Returns true when the pointer was over the table and the
+        /// event was one of these — including presses on the header
+        /// or on empty rows below the data, which land on the table
+        /// but leave the selection alone.
+        pub fn handleMouse(self: *Self, mouse: vaxis.Mouse, row_count: usize) bool {
+            const at = self.area.hit(mouse) orelse return false;
+            switch (mouse.button) {
+                .wheel_up => {
+                    if (self.selected > 0) self.selected -= 1;
+                },
+                .wheel_down => {
+                    if (self.selected + 1 < row_count) self.selected += 1;
+                },
+                .left => {
+                    if (mouse.type != .press) return false;
+                    // Row 0 is the header; data starts on row 1.
+                    if (at.row == 0) return true;
+                    const index = self.scroll_offset + at.row - 1;
+                    if (index < row_count) self.selected = index;
+                },
+                else => return false,
+            }
+            return true;
+        }
+
         /// Render the table inside `win`. Adjusts `scroll_offset` so
         /// the selected row stays visible (scrolling up when the
         /// selection moves above the visible window, down when it
@@ -118,6 +152,7 @@ pub fn Table(comptime C: type) type {
             focused: bool,
             theme: Theme(C),
         ) void {
+            self.area = HitArea.of(win);
             if (win.width == 0 or win.height == 0) return;
             if (self.columns.len > max_columns) return;
 
@@ -945,4 +980,79 @@ test "Table.draw: empty draw does not panic and leaves the window blank-filled" 
     // No headers and no rows — entire window is the cell_style fill.
     try std.testing.expectEqualStrings(" ", screen.readCell(0, 0).?.char.grapheme);
     try std.testing.expectEqualStrings(" ", screen.readCell(9, 0).?.char.grapheme);
+}
+
+fn mouseAt(col: i16, row: i16, button: vaxis.Mouse.Button, kind: vaxis.Mouse.Type) vaxis.Mouse {
+    return .{ .col = col, .row = row, .button = button, .mods = .{}, .type = kind };
+}
+
+const mouse_test_columns = [_]Column(Color){
+    .{ .header = "A", .size = .{ .fraction = 1 } },
+};
+const mouse_test_rows = [_][]const []const u8{
+    &.{"r0"}, &.{"r1"}, &.{"r2"}, &.{"r3"}, &.{"r4"},
+};
+
+test "Table.handleMouse: left press selects the data row under the pointer" {
+    var screen = try vaxis.Screen.init(std.testing.allocator, .{
+        .rows = 6, .cols = 10, .x_pixel = 0, .y_pixel = 0,
+    });
+    defer screen.deinit(std.testing.allocator);
+    // Header on screen row 1, three data rows on rows 2-4, scrolled by 1.
+    const win = makeWin(&screen, 10, 6).child(.{ .y_off = 1, .height = 4 });
+    var t: Table(Color) = .{ .columns = &mouse_test_columns, .selected = 1, .scroll_offset = 1 };
+    t.draw(win, &mouse_test_rows, true, theme_mod.catppuccin_mocha);
+    try std.testing.expect(t.handleMouse(mouseAt(0, 4, .left, .press), mouse_test_rows.len));
+    // Screen row 4 is data row 2 of the window, plus scroll 1.
+    try std.testing.expectEqual(@as(usize, 3), t.selected);
+}
+
+test "Table.handleMouse: header press hits without changing the selection" {
+    var screen = try vaxis.Screen.init(std.testing.allocator, .{
+        .rows = 4, .cols = 10, .x_pixel = 0, .y_pixel = 0,
+    });
+    defer screen.deinit(std.testing.allocator);
+    var t: Table(Color) = .{ .columns = &mouse_test_columns, .selected = 2 };
+    t.draw(makeWin(&screen, 10, 4), &mouse_test_rows, true, theme_mod.catppuccin_mocha);
+    try std.testing.expect(t.handleMouse(mouseAt(3, 0, .left, .press), mouse_test_rows.len));
+    try std.testing.expectEqual(@as(usize, 2), t.selected);
+}
+
+test "Table.handleMouse: press below the last row keeps the selection" {
+    var screen = try vaxis.Screen.init(std.testing.allocator, .{
+        .rows = 8, .cols = 10, .x_pixel = 0, .y_pixel = 0,
+    });
+    defer screen.deinit(std.testing.allocator);
+    var t: Table(Color) = .{ .columns = &mouse_test_columns };
+    t.draw(makeWin(&screen, 10, 8), mouse_test_rows[0..2], true, theme_mod.catppuccin_mocha);
+    try std.testing.expect(t.handleMouse(mouseAt(0, 6, .left, .press), 2));
+    try std.testing.expectEqual(@as(usize, 0), t.selected);
+}
+
+test "Table.handleMouse: wheel moves the selection and clamps at both ends" {
+    var screen = try vaxis.Screen.init(std.testing.allocator, .{
+        .rows = 4, .cols = 10, .x_pixel = 0, .y_pixel = 0,
+    });
+    defer screen.deinit(std.testing.allocator);
+    var t: Table(Color) = .{ .columns = &mouse_test_columns };
+    t.draw(makeWin(&screen, 10, 4), mouse_test_rows[0..2], true, theme_mod.catppuccin_mocha);
+    try std.testing.expect(t.handleMouse(mouseAt(0, 1, .wheel_up, .press), 2));
+    try std.testing.expectEqual(@as(usize, 0), t.selected);
+    _ = t.handleMouse(mouseAt(0, 1, .wheel_down, .press), 2);
+    _ = t.handleMouse(mouseAt(0, 1, .wheel_down, .press), 2);
+    try std.testing.expectEqual(@as(usize, 1), t.selected);
+}
+
+test "Table.handleMouse: events outside the table or not handled return false" {
+    var screen = try vaxis.Screen.init(std.testing.allocator, .{
+        .rows = 6, .cols = 10, .x_pixel = 0, .y_pixel = 0,
+    });
+    defer screen.deinit(std.testing.allocator);
+    const win = makeWin(&screen, 10, 6).child(.{ .height = 3 });
+    var t: Table(Color) = .{ .columns = &mouse_test_columns };
+    t.draw(win, &mouse_test_rows, true, theme_mod.catppuccin_mocha);
+    try std.testing.expect(!t.handleMouse(mouseAt(0, 4, .left, .press), mouse_test_rows.len));
+    try std.testing.expect(!t.handleMouse(mouseAt(0, 1, .left, .release), mouse_test_rows.len));
+    try std.testing.expect(!t.handleMouse(mouseAt(0, 1, .right, .press), mouse_test_rows.len));
+    try std.testing.expectEqual(@as(usize, 0), t.selected);
 }
