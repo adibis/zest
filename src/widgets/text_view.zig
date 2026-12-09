@@ -11,7 +11,10 @@
 //! CRLF text renders cleanly, and a final '\n' terminates the last
 //! line rather than starting an empty one (`"a\nb\n"` is two rows,
 //! the convention `wc -l` and every editor share). Lines wider than
-//! the window are truncated at the right edge.
+//! the window are truncated at the right edge, or, with `wrap` set,
+//! broken across as many rows as they need. Wrapping breaks between
+//! graphemes, never inside one, and moves a wide character that would
+//! straddle the right edge onto the next row whole.
 //!
 //! Unlike TextInput, TextView is UTF-8 aware: rendering goes through
 //! vaxis's grapheme iterator and width tables, so CJK and emoji text
@@ -19,7 +22,8 @@
 //! characters are zero-width in vaxis and are not expanded; callers
 //! that display tab-indented text expand tabs before passing it in.
 //!
-//! `scroll` is the index of the first visible row. `draw` clamps it
+//! `scroll` counts rows, not lines: with `wrap` on, one long line
+//! scrolls a row at a time like it does in a pager. `draw` clamps it
 //! so the last row can never scroll above the bottom of the window —
 //! callers may set it freely (including to `std.math.maxInt(usize)`
 //! for "jump to end") and the next draw lands it on a valid value.
@@ -50,6 +54,9 @@ pub fn TextView(comptime C: type) type {
         scroll: usize = 0,
         /// Style applied to every rendered text cell.
         style: Style(C) = .{},
+        /// Break lines wider than the window onto following rows
+        /// instead of truncating them.
+        wrap: bool = false,
         /// Window height seen by the last draw. PageUp / PageDown
         /// scroll by this many rows; apps don't set it directly.
         /// Zero until the first draw, in which case paging moves
@@ -85,11 +92,16 @@ pub fn TextView(comptime C: type) type {
         pub fn draw(self: *Self, win: vaxis.Window, text: []const u8, theme: Theme(C)) void {
             if (win.width == 0 or win.height == 0) return;
             self.view_height = win.height;
-            const total = rowCount(text);
+            const rows_init: RowIterator = .{
+                .rest       = text,
+                .wrap_width = if (self.wrap) win.width else 0,
+                .method     = win.screen.width_method,
+            };
+            const total = rows_init.count();
             self.scroll = @min(self.scroll, total -| win.height);
 
             const cell_style = theme.resolve(self.style);
-            var rows: RowIterator = .{ .rest = text };
+            var rows = rows_init;
             var skipped: usize = 0;
             while (skipped < self.scroll) : (skipped += 1) _ = rows.next();
 
@@ -104,21 +116,59 @@ pub fn TextView(comptime C: type) type {
     };
 }
 
-/// Number of rows `text` renders as. Walks the whole text; O(len).
-fn rowCount(text: []const u8) usize {
-    var rows: RowIterator = .{ .rest = text };
-    var n: usize = 0;
-    while (rows.next() != null) n += 1;
-    return n;
-}
-
 /// Yields one slice per rendered row, applying the line-splitting
-/// rules described on the module comment: split on '\n', drop a
-/// trailing '\r', and treat a final '\n' as a terminator.
+/// and wrapping rules described on the module comment.
 const RowIterator = struct {
+    /// Text after the line currently being wrapped; null once the
+    /// last line has been taken.
     rest: ?[]const u8,
+    /// Unemitted tail of a line that has already produced at least
+    /// one wrapped row.
+    pending: ?[]const u8 = null,
+    /// Row width to wrap at; 0 disables wrapping.
+    wrap_width: u16 = 0,
+    /// Width table to measure graphemes with. Must match the
+    /// screen's so wrapped rows fit exactly where vaxis prints them.
+    method: vaxis.gwidth.Method = .unicode,
+
+    /// Number of rows the remaining text renders as. Walks the
+    /// whole text, so it costs O(len) — measuring every grapheme
+    /// when wrapping.
+    fn count(self: RowIterator) usize {
+        var it = self;
+        var n: usize = 0;
+        while (it.next() != null) n += 1;
+        return n;
+    }
 
     fn next(self: *RowIterator) ?[]const u8 {
+        const line = self.pending orelse (self.nextLine() orelse return null);
+        if (self.wrap_width == 0) return line;
+        const end = self.fitPrefix(line);
+        self.pending = if (end < line.len) line[end..] else null;
+        return line[0..end];
+    }
+
+    /// Byte length of the longest grapheme-aligned prefix of `line`
+    /// that fits in `wrap_width` columns. Always takes at least one
+    /// grapheme of a non-empty line, so a character wider than the
+    /// row still makes progress (vaxis clips it at the edge).
+    fn fitPrefix(self: RowIterator, line: []const u8) usize {
+        var iter = vaxis.unicode.graphemeIterator(line);
+        var col: usize = 0;
+        var end: usize = 0;
+        while (iter.next()) |g| {
+            const w = vaxis.gwidth.gwidth(g.bytes(line), self.method);
+            if (end > 0 and col + w > self.wrap_width) break;
+            col += w;
+            end = g.start + g.len;
+        }
+        return end;
+    }
+
+    /// Next logical line: split on '\n', drop a trailing '\r', and
+    /// treat a final '\n' as a terminator.
+    fn nextLine(self: *RowIterator) ?[]const u8 {
         const rest = self.rest orelse return null;
         if (rest.len == 0) {
             self.rest = null;
@@ -178,6 +228,41 @@ test "RowIterator: empty text yields no rows" {
 
 test "RowIterator: CRLF line endings drop the carriage return" {
     try expectRows("a\r\nb\r\n", &.{ "a", "b" });
+}
+
+fn expectWrapped(text: []const u8, width: u16, expected: []const []const u8) !void {
+    var rows: RowIterator = .{ .rest = text, .wrap_width = width };
+    for (expected) |want| {
+        const got = rows.next() orelse return error.TooFewRows;
+        try std.testing.expectEqualStrings(want, got);
+    }
+    try std.testing.expectEqual(@as(?[]const u8, null), rows.next());
+}
+
+test "RowIterator: wrap breaks long lines at the width" {
+    try expectWrapped("abcdefg\nhi", 3, &.{ "abc", "def", "g", "hi" });
+}
+
+test "RowIterator: wrap leaves an exact-width line on one row" {
+    try expectWrapped("abc\n", 3, &.{"abc"});
+}
+
+test "RowIterator: wrap keeps blank lines" {
+    try expectWrapped("ab\n\ncd", 2, &.{ "ab", "", "cd" });
+}
+
+test "RowIterator: wrap moves a wide char that would straddle the edge" {
+    // "a中" is 3 columns; at width 2 the 2-wide char cannot share row 0.
+    try expectWrapped("a中b", 2, &.{ "a", "中", "b" });
+}
+
+test "RowIterator: wrap still progresses when one char is wider than the row" {
+    try expectWrapped("中中", 1, &.{ "中", "中" });
+}
+
+test "RowIterator: count matches the number of wrapped rows" {
+    const rows: RowIterator = .{ .rest = "abcdef\ngh", .wrap_width = 4 };
+    try std.testing.expectEqual(@as(usize, 3), rows.count());
 }
 
 test "TextView.draw: renders lines top-down from row 0" {
@@ -323,4 +408,29 @@ test "TextView.handleKey: modified keys are ignored" {
     v.handleKey(.{ .codepoint = 'j', .mods = .{ .ctrl = true } });
     v.handleKey(.{ .codepoint = 'x' });
     try std.testing.expectEqual(@as(usize, 2), v.scroll);
+}
+
+test "TextView.draw: wrap continues a long line on the next row" {
+    var screen = try vaxis.Screen.init(std.testing.allocator, .{
+        .rows = 3, .cols = 4, .x_pixel = 0, .y_pixel = 0,
+    });
+    defer screen.deinit(std.testing.allocator);
+    var v: TextView(Color) = .{ .wrap = true };
+    v.draw(makeWin(&screen, 4, 3), "abcdef\nxy", catppuccin_mocha);
+    try std.testing.expectEqualStrings("a", screen.readCell(0, 0).?.char.grapheme);
+    try std.testing.expectEqualStrings("e", screen.readCell(0, 1).?.char.grapheme);
+    try std.testing.expectEqualStrings("x", screen.readCell(0, 2).?.char.grapheme);
+}
+
+test "TextView.draw: wrap clamps scroll against wrapped rows, not lines" {
+    var screen = try vaxis.Screen.init(std.testing.allocator, .{
+        .rows = 2, .cols = 2, .x_pixel = 0, .y_pixel = 0,
+    });
+    defer screen.deinit(std.testing.allocator);
+    // One line, three rows at width 2: "ab" / "cd" / "e".
+    var v: TextView(Color) = .{ .wrap = true, .scroll = std.math.maxInt(usize) };
+    v.draw(makeWin(&screen, 2, 2), "abcde", catppuccin_mocha);
+    try std.testing.expectEqual(@as(usize, 1), v.scroll);
+    try std.testing.expectEqualStrings("c", screen.readCell(0, 0).?.char.grapheme);
+    try std.testing.expectEqualStrings("e", screen.readCell(0, 1).?.char.grapheme);
 }
