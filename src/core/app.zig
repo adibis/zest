@@ -42,6 +42,18 @@ pub const RunOpts = struct {
     /// so shutdown latency is bounded by the time it takes std.Io.sleep to
     /// observe cancellation (typically microseconds).
     tick_interval: ?std.Io.Duration = null,
+    /// Ask the terminal to report mouse presses, releases, drags,
+    /// wheel ticks and plain pointer motion as `.mouse` events. Off
+    /// by default because mouse reporting takes over the terminal's
+    /// own text selection (most terminals restore it with Shift
+    /// held), which apps that don't handle the mouse shouldn't pay
+    /// for. Motion arrives on every cell the pointer crosses, so
+    /// `update` should return `.idle` for the motion it doesn't use
+    /// rather than redrawing on each one. Coordinates arrive
+    /// in cells even on terminals that report pixels — vaxis converts
+    /// them before the event is posted. Reporting is switched off
+    /// again when the App is deinitialised.
+    mouse: bool = false,
 };
 
 pub const App = struct {
@@ -129,6 +141,9 @@ pub const App = struct {
         // Request the terminal's current color scheme; the response arrives as
         // a color_scheme event. No-op on terminals that don't support it.
         try self.vx.subscribeToColorSchemeUpdates(self.tty.writer());
+        // After queryTerminal so vaxis knows whether the terminal
+        // supports pixel-precise (SGR-pixels) reporting.
+        if (opts.mouse) try self.vx.setMouseMode(self.tty.writer(), true);
 
         // Tick worker — only spawned when opts.tick_interval is non-null. The
         // deferred cancel signals stop and interrupts the in-flight sleep, so
