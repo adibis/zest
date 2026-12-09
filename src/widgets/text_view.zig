@@ -23,6 +23,18 @@
 //! so the last row can never scroll above the bottom of the window —
 //! callers may set it freely (including to `std.math.maxInt(usize)`
 //! for "jump to end") and the next draw lands it on a valid value.
+//!
+//! `handleKey` covers the pager vocabulary:
+//!
+//!   * j / Down, k / Up — one row.
+//!   * PageDown / PageUp — one window height, as measured by the
+//!     last draw.
+//!   * g / Home, G / End — first / last row.
+//!
+//! Because the text only arrives at draw time, handleKey moves
+//! `scroll` without knowing the row count and relies on the next
+//! draw's clamp; every other key is ignored so the caller can route
+//! it elsewhere.
 
 const std = @import("std");
 const vaxis = @import("vaxis");
@@ -38,8 +50,32 @@ pub fn TextView(comptime C: type) type {
         scroll: usize = 0,
         /// Style applied to every rendered text cell.
         style: Style(C) = .{},
+        /// Window height seen by the last draw. PageUp / PageDown
+        /// scroll by this many rows; apps don't set it directly.
+        /// Zero until the first draw, in which case paging moves
+        /// one row.
+        view_height: u16 = 0,
 
         const Self = @This();
+
+        /// Pager key routing; see the module comment for the keys.
+        pub fn handleKey(self: *Self, key: vaxis.Key) void {
+            const page: usize = @max(1, self.view_height);
+            if (key.matches('j', .{}) or key.matches(vaxis.Key.down, .{})) {
+                self.scroll +|= 1;
+            } else if (key.matches('k', .{}) or key.matches(vaxis.Key.up, .{})) {
+                self.scroll -|= 1;
+            } else if (key.matches(vaxis.Key.page_down, .{})) {
+                self.scroll +|= page;
+            } else if (key.matches(vaxis.Key.page_up, .{})) {
+                self.scroll -|= page;
+            } else if (key.matches('g', .{}) or key.matches(vaxis.Key.home, .{})) {
+                self.scroll = 0;
+            } else if (key.matches('G', .{}) or key.matches(vaxis.Key.end, .{})) {
+                // draw clamps this down to the last full window.
+                self.scroll = std.math.maxInt(usize);
+            }
+        }
 
         /// Render the rows of `text` starting at `scroll` into `win`.
         /// Clamps `scroll` against the row count and window height
@@ -48,6 +84,7 @@ pub fn TextView(comptime C: type) type {
         /// row count) is corrected here.
         pub fn draw(self: *Self, win: vaxis.Window, text: []const u8, theme: Theme(C)) void {
             if (win.width == 0 or win.height == 0) return;
+            self.view_height = win.height;
             const total = rowCount(text);
             self.scroll = @min(self.scroll, total -| win.height);
 
@@ -221,4 +258,69 @@ test "TextView.draw: zero-size window is a safe no-op" {
     v.draw(makeWin(&screen, 5, 0), "a\nb", catppuccin_mocha);
     // scroll is left as-is: with no window there is no height to clamp against.
     try std.testing.expectEqual(@as(usize, 7), v.scroll);
+}
+
+test "TextView.handleKey: j / k and arrows scroll one row" {
+    var v: TextView(Color) = .{ .scroll = 5 };
+    v.handleKey(.{ .codepoint = 'j' });
+    try std.testing.expectEqual(@as(usize, 6), v.scroll);
+    v.handleKey(.{ .codepoint = vaxis.Key.down });
+    try std.testing.expectEqual(@as(usize, 7), v.scroll);
+    v.handleKey(.{ .codepoint = 'k' });
+    v.handleKey(.{ .codepoint = vaxis.Key.up });
+    try std.testing.expectEqual(@as(usize, 5), v.scroll);
+}
+
+test "TextView.handleKey: up at the top saturates at zero" {
+    var v: TextView(Color) = .{};
+    v.handleKey(.{ .codepoint = 'k' });
+    v.handleKey(.{ .codepoint = vaxis.Key.page_up });
+    try std.testing.expectEqual(@as(usize, 0), v.scroll);
+}
+
+test "TextView.handleKey: page keys move by the last drawn height" {
+    var screen = try vaxis.Screen.init(std.testing.allocator, .{
+        .rows = 4, .cols = 5, .x_pixel = 0, .y_pixel = 0,
+    });
+    defer screen.deinit(std.testing.allocator);
+    var v: TextView(Color) = .{};
+    v.draw(makeWin(&screen, 5, 4), "", catppuccin_mocha);
+    v.handleKey(.{ .codepoint = vaxis.Key.page_down });
+    try std.testing.expectEqual(@as(usize, 4), v.scroll);
+    v.handleKey(.{ .codepoint = vaxis.Key.page_up });
+    try std.testing.expectEqual(@as(usize, 0), v.scroll);
+}
+
+test "TextView.handleKey: page keys before any draw move one row" {
+    var v: TextView(Color) = .{};
+    v.handleKey(.{ .codepoint = vaxis.Key.page_down });
+    try std.testing.expectEqual(@as(usize, 1), v.scroll);
+}
+
+test "TextView.handleKey: G jumps to the end and draw lands it on the last page" {
+    var screen = try vaxis.Screen.init(std.testing.allocator, .{
+        .rows = 2, .cols = 5, .x_pixel = 0, .y_pixel = 0,
+    });
+    defer screen.deinit(std.testing.allocator);
+    var v: TextView(Color) = .{};
+    v.handleKey(.{ .codepoint = 'G' });
+    v.draw(makeWin(&screen, 5, 2), "a\nb\nc\nd\ne", catppuccin_mocha);
+    try std.testing.expectEqual(@as(usize, 3), v.scroll);
+    v.handleKey(.{ .codepoint = 'g' });
+    try std.testing.expectEqual(@as(usize, 0), v.scroll);
+}
+
+test "TextView.handleKey: Home / End mirror g / G" {
+    var v: TextView(Color) = .{ .scroll = 3 };
+    v.handleKey(.{ .codepoint = vaxis.Key.end });
+    try std.testing.expectEqual(std.math.maxInt(usize), v.scroll);
+    v.handleKey(.{ .codepoint = vaxis.Key.home });
+    try std.testing.expectEqual(@as(usize, 0), v.scroll);
+}
+
+test "TextView.handleKey: modified keys are ignored" {
+    var v: TextView(Color) = .{ .scroll = 2 };
+    v.handleKey(.{ .codepoint = 'j', .mods = .{ .ctrl = true } });
+    v.handleKey(.{ .codepoint = 'x' });
+    try std.testing.expectEqual(@as(usize, 2), v.scroll);
 }
