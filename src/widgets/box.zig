@@ -18,6 +18,7 @@ const Rect = @import("../layout/rect.zig").Rect;
 const solveInto = @import("../layout/solver.zig").solveInto;
 const leafCount = @import("../layout/solver.zig").leafCount;
 const focusableLeafCount = @import("../layout/solver.zig").focusableLeafCount;
+const HitArea    = @import("../core/hit.zig").HitArea;
 const focus_mod  = @import("../core/focus.zig");
 const Focus      = focus_mod.Focus;
 const FocusStack = focus_mod.FocusStack;
@@ -442,6 +443,41 @@ pub const Layout = struct {
             };
         }
         return result;
+    }
+
+    /// Returns an enum type listing every pane id in the blueprint,
+    /// focusable or not, in depth-first order. paneAt returns it, so
+    /// a click handler can `switch` on the pane that was hit and the
+    /// compiler flags every switch that misses a pane added later.
+    pub fn PaneIdType(comptime Blueprint: type) type {
+        const ids = comptime leafIds(Blueprint);
+        var vals: [ids.len]usize = undefined;
+        for (0..ids.len) |i| vals[i] = i;
+        return @Enum(usize, .exhaustive, &ids, &vals);
+    }
+
+    /// Returns the pane under the mouse pointer, or null when the
+    /// pointer is outside `area` or over a gap no pane covers.
+    ///
+    /// `area` is the screen region the layout was drawn into —
+    /// `HitArea.of(win)` for the window passed to panels() /
+    /// panelsFromState() with bounds covering the whole window.
+    /// The layout is re-solved against the area's size, which
+    /// reproduces the drawn geometry without the caller keeping the
+    /// Panels around. A pane's hit region includes its border, so
+    /// clicking the frame of a bordered pane counts as clicking it.
+    pub fn paneAt(
+        comptime Blueprint: type,
+        area: HitArea,
+        mouse: vaxis.Mouse,
+    ) ?PaneIdType(Blueprint) {
+        const at = area.hit(mouse) orelse return null;
+        var rects: [leafCount(Blueprint)]Rect = undefined;
+        solveInto(Blueprint, .{ .width = area.width, .height = area.height }, &rects);
+        for (rects, 0..) |r, i| {
+            if (r.contains(at.col, at.row)) return @enumFromInt(i);
+        }
+        return null;
     }
 };
 
@@ -1126,4 +1162,52 @@ test "Layout.panelsFromState: only the active domain's selected pane is focused"
     try std.testing.expect(!result.branches.focused); // sidebar is no longer active
     try std.testing.expect(result.diff.focused);
     try std.testing.expect(!result.cmdlog.focused);
+}
+
+test "Layout.paneAt: maps a pointer position to the pane under it" {
+    const p  = @import("../layout/blueprint.zig").pane;
+    const vs = @import("../layout/blueprint.zig").vsplit;
+    const hs = @import("../layout/blueprint.zig").hsplit;
+    const B = vs(.{
+        .children = &.{
+            p(.{ .id = "side", .size = .{ .fixed = 10 }, .border = true }),
+            hs(.{
+                .size = .{ .fraction = 1 },
+                .children = &.{
+                    p(.{ .id = "top",    .size = .{ .fixed = 3 } }),
+                    p(.{ .id = "bottom", .size = .{ .fraction = 1 }, .focusable = false }),
+                },
+            }),
+        },
+    });
+    const Id = Layout.PaneIdType(B);
+    // Layout drawn into a 40x20 region whose top-left is at (5, 2).
+    const area: HitArea = .{ .x = 5, .y = 2, .width = 40, .height = 20 };
+    const at = struct {
+        fn m(col: i16, row: i16) vaxis.Mouse {
+            return .{ .col = col, .row = row, .button = .left, .mods = .{}, .type = .press };
+        }
+    }.m;
+    try std.testing.expectEqual(@as(?Id, .side),   Layout.paneAt(B, area, at(5, 2)));   // border cell
+    try std.testing.expectEqual(@as(?Id, .side),   Layout.paneAt(B, area, at(14, 21)));
+    try std.testing.expectEqual(@as(?Id, .top),    Layout.paneAt(B, area, at(15, 4)));
+    try std.testing.expectEqual(@as(?Id, .bottom), Layout.paneAt(B, area, at(15, 5)));
+    try std.testing.expectEqual(@as(?Id, .bottom), Layout.paneAt(B, area, at(44, 21)));
+    try std.testing.expectEqual(@as(?Id, null),    Layout.paneAt(B, area, at(45, 2)));
+    try std.testing.expectEqual(@as(?Id, null),    Layout.paneAt(B, area, at(4, 2)));
+}
+
+test "Layout.PaneIdType: lists every pane, non-focusable included" {
+    const p  = @import("../layout/blueprint.zig").pane;
+    const hs = @import("../layout/blueprint.zig").hsplit;
+    const B = hs(.{
+        .children = &.{
+            p(.{ .id = "a", .size = .{ .fraction = 1 } }),
+            p(.{ .id = "b", .size = .{ .fixed = 1 }, .focusable = false }),
+        },
+    });
+    const fields = @typeInfo(Layout.PaneIdType(B)).@"enum".fields;
+    try std.testing.expectEqual(@as(usize, 2), fields.len);
+    try std.testing.expectEqualStrings("a", fields[0].name);
+    try std.testing.expectEqualStrings("b", fields[1].name);
 }

@@ -31,6 +31,14 @@ pub const Rect = struct {
         };
     }
 
+    /// True when the cell at (col, row) lies inside this rect. Both
+    /// coordinates are in the same space as x / y.
+    pub fn contains(self: Rect, col: u16, row: u16) bool {
+        // u32 so x + width can't wrap at the top of the u16 range.
+        return col >= self.x and @as(u32, col) < @as(u32, self.x) + self.width and
+            row >= self.y and @as(u32, row) < @as(u32, self.y) + self.height;
+    }
+
     /// Same as child() but without bounds checking. Intended for UI elements that
     /// intentionally extend beyond their logical parent — floating dialogs, dropdown
     /// menus, tooltips. The name signals to the reader that overflow is on purpose.
@@ -89,4 +97,25 @@ test "Rect: float anchors to parent origin" {
     const tooltip = parent.float(20, 3, 40, 5);
     try std.testing.expectEqual(30, tooltip.x); // 10 + 20
     try std.testing.expectEqual(8, tooltip.y);  // 5 + 3
+}
+
+test "Rect.contains: includes the origin, excludes the far edges" {
+    const r: Rect = .{ .x = 2, .y = 3, .width = 4, .height = 2 };
+    try std.testing.expect(r.contains(2, 3));
+    try std.testing.expect(r.contains(5, 4));
+    try std.testing.expect(!r.contains(6, 3));
+    try std.testing.expect(!r.contains(2, 5));
+    try std.testing.expect(!r.contains(1, 3));
+    try std.testing.expect(!r.contains(2, 2));
+}
+
+test "Rect.contains: empty rect contains nothing" {
+    const r: Rect = .{ .x = 2, .y = 3 };
+    try std.testing.expect(!r.contains(2, 3));
+}
+
+test "Rect.contains: rect touching the top of the u16 range does not wrap" {
+    const r: Rect = .{ .x = 65530, .y = 0, .width = 10, .height = 1 };
+    try std.testing.expect(r.contains(65535, 0));
+    try std.testing.expect(!r.contains(3, 0));
 }
