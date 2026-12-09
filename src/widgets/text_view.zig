@@ -39,6 +39,13 @@
 //! `scroll` without knowing the row count and relies on the next
 //! draw's clamp; every other key is ignored so the caller can route
 //! it elsewhere.
+//!
+//! `follow` gives the `tail -f` behaviour a log pane wants: while it
+//! is set, every draw pins the view to the last rows, so text the
+//! app appends between frames scrolls into view on its own. Scrolling
+//! up with any key releases it, so the user can read back through
+//! history without being yanked to the bottom by the next append;
+//! G / End re-engages it.
 
 const std = @import("std");
 const vaxis = @import("vaxis");
@@ -57,6 +64,9 @@ pub fn TextView(comptime C: type) type {
         /// Break lines wider than the window onto following rows
         /// instead of truncating them.
         wrap: bool = false,
+        /// Pin the view to the last rows on every draw. Cleared by
+        /// any upward scroll key, set again by G / End.
+        follow: bool = false,
         /// Window height seen by the last draw. PageUp / PageDown
         /// scroll by this many rows; apps don't set it directly.
         /// Zero until the first draw, in which case paging moves
@@ -72,15 +82,19 @@ pub fn TextView(comptime C: type) type {
                 self.scroll +|= 1;
             } else if (key.matches('k', .{}) or key.matches(vaxis.Key.up, .{})) {
                 self.scroll -|= 1;
+                self.follow = false;
             } else if (key.matches(vaxis.Key.page_down, .{})) {
                 self.scroll +|= page;
             } else if (key.matches(vaxis.Key.page_up, .{})) {
                 self.scroll -|= page;
+                self.follow = false;
             } else if (key.matches('g', .{}) or key.matches(vaxis.Key.home, .{})) {
                 self.scroll = 0;
+                self.follow = false;
             } else if (key.matches('G', .{}) or key.matches(vaxis.Key.end, .{})) {
                 // draw clamps this down to the last full window.
                 self.scroll = std.math.maxInt(usize);
+                self.follow = true;
             }
         }
 
@@ -98,7 +112,8 @@ pub fn TextView(comptime C: type) type {
                 .method     = win.screen.width_method,
             };
             const total = rows_init.count();
-            self.scroll = @min(self.scroll, total -| win.height);
+            const max_scroll = total -| win.height;
+            self.scroll = if (self.follow) max_scroll else @min(self.scroll, max_scroll);
 
             const cell_style = theme.resolve(self.style);
             var rows = rows_init;
@@ -433,4 +448,50 @@ test "TextView.draw: wrap clamps scroll against wrapped rows, not lines" {
     try std.testing.expectEqual(@as(usize, 1), v.scroll);
     try std.testing.expectEqualStrings("c", screen.readCell(0, 0).?.char.grapheme);
     try std.testing.expectEqualStrings("e", screen.readCell(0, 1).?.char.grapheme);
+}
+
+test "TextView.draw: follow pins the view to rows appended since the last draw" {
+    var screen = try vaxis.Screen.init(std.testing.allocator, .{
+        .rows = 2, .cols = 5, .x_pixel = 0, .y_pixel = 0,
+    });
+    defer screen.deinit(std.testing.allocator);
+    var v: TextView(Color) = .{ .follow = true };
+    v.draw(makeWin(&screen, 5, 2), "a\nb\nc", catppuccin_mocha);
+    try std.testing.expectEqual(@as(usize, 1), v.scroll);
+    v.draw(makeWin(&screen, 5, 2), "a\nb\nc\nd\ne", catppuccin_mocha);
+    try std.testing.expectEqual(@as(usize, 3), v.scroll);
+    try std.testing.expectEqualStrings("e", screen.readCell(0, 1).?.char.grapheme);
+}
+
+test "TextView.draw: without follow, appended rows leave the view in place" {
+    var screen = try vaxis.Screen.init(std.testing.allocator, .{
+        .rows = 2, .cols = 5, .x_pixel = 0, .y_pixel = 0,
+    });
+    defer screen.deinit(std.testing.allocator);
+    var v: TextView(Color) = .{ .scroll = 1 };
+    v.draw(makeWin(&screen, 5, 2), "a\nb\nc", catppuccin_mocha);
+    v.draw(makeWin(&screen, 5, 2), "a\nb\nc\nd\ne", catppuccin_mocha);
+    try std.testing.expectEqual(@as(usize, 1), v.scroll);
+}
+
+test "TextView.handleKey: upward keys release follow, G / End re-engage it" {
+    const ups = [_]u21{ 'k', vaxis.Key.up, vaxis.Key.page_up, 'g', vaxis.Key.home };
+    for (ups) |cp| {
+        var v: TextView(Color) = .{ .follow = true, .scroll = 4 };
+        v.handleKey(.{ .codepoint = cp });
+        try std.testing.expect(!v.follow);
+    }
+    var v: TextView(Color) = .{};
+    v.handleKey(.{ .codepoint = 'G' });
+    try std.testing.expect(v.follow);
+    v.follow = false;
+    v.handleKey(.{ .codepoint = vaxis.Key.end });
+    try std.testing.expect(v.follow);
+}
+
+test "TextView.handleKey: downward keys leave follow alone" {
+    var v: TextView(Color) = .{ .follow = true };
+    v.handleKey(.{ .codepoint = 'j' });
+    v.handleKey(.{ .codepoint = vaxis.Key.page_down });
+    try std.testing.expect(v.follow);
 }
