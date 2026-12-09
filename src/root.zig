@@ -46,6 +46,7 @@ pub const Tab                 = @import("widgets/tab.zig").Tab;                 
 pub const Popup               = @import("widgets/popup.zig").Popup;                  // generic: Popup(C)
 pub const PopupDim            = @import("widgets/popup.zig").Dim;
 pub const TextInput           = @import("widgets/text_input.zig").TextInput;         // generic: TextInput(C, max_len)
+pub const TextView            = @import("widgets/text_view.zig").TextView;           // generic: TextView(C)
 pub const PanelsType = @import("widgets/box.zig").PanelsType;
 pub const Panel = @import("widgets/box.zig").Panel;
 pub const Focus           = @import("core/focus.zig").Focus;
@@ -91,6 +92,7 @@ test {
     _ = @import("widgets/tab.zig");
     _ = @import("widgets/popup.zig");
     _ = @import("widgets/text_input.zig");
+    _ = @import("widgets/text_view.zig");
     // Tutorial widget — kept in the test block so docs and code
     // stay in sync; intentionally not exported.
     _ = @import("widgets/example_toggle.zig");
