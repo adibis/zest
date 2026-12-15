@@ -1045,8 +1045,13 @@ fn draw(state: *State, win: vaxis.Window) void {
     drawSearchPopup(state, win, theme);
     state.palette.draw(win, &palette_labels, theme);
     // Toasts go above everything, popups included: a notice raised by
-    // a palette pick has to be visible as the palette closes.
-    state.toasts.draw(content_win, theme);
+    // a palette pick has to be visible as the palette closes. Every
+    // tab frames its panes out to the content edge, so the stack
+    // stands off by the width of that frame to stay inside it.
+    state.toasts.draw(content_win.child(.{
+        .width = content_win.width -| 1,
+        .height = content_win.height -| 1,
+    }), theme);
 }
 
 /// Single-row child inside a popup body, insetting the left/right
