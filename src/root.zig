@@ -15,6 +15,11 @@ pub const FrameArena = @import("core/memory.zig").FrameArena;
 pub const Anchor = @import("core/anchor.zig").Anchor;
 pub const fillRow = @import("core/paint.zig").fillRow;
 pub const HitArea = @import("core/hit.zig").HitArea;
+pub const Keymap     = @import("core/keymap.zig").Keymap;
+pub const KeyBinding = @import("core/keymap.zig").Binding;
+pub const KeyChord   = @import("core/keymap.zig").Chord;
+pub const KeyHint    = @import("core/keymap.zig").Hint;
+pub const HelpRow    = @import("core/keymap.zig").HelpRow;
 pub const Horizontal = @import("core/anchor.zig").Horizontal;
 pub const Vertical   = @import("core/anchor.zig").Vertical;
 
@@ -83,6 +88,7 @@ test {
     _ = @import("core/anchor.zig");
     _ = @import("core/paint.zig");
     _ = @import("core/hit.zig");
+    _ = @import("core/keymap.zig");
     _ = @import("core/app.zig");
     _ = @import("layout/rect.zig");
     _ = @import("layout/size.zig");
