@@ -5,7 +5,12 @@
 //! Tab 1 (Dashboard): system-stats style view with CPU/RAM gauges,
 //! network sparkline, and a process table.
 //! Tab 2 (Log): a growing event log in a scrollable TextView that
-//! follows new lines until the user scrolls back.
+//! follows new lines until the user scrolls back, with timestamps and
+//! sources picked out in colour.
+//! Tab 3 (Forms): checkboxes, sliders and a multi-line notes editor.
+//!
+//! Ctrl-P opens a command palette over any tab, and actions confirm
+//! themselves with toasts in the bottom-right corner.
 //!
 //! The sidebar uses the built-in Catppuccin palette (Mocha/Latte selected at
 //! runtime from the terminal's reported color scheme); apps that set
@@ -20,12 +25,16 @@
 //!   j/k or arrows — navigate list / table / log
 //!   g/G, PgUp/PgDn — top / bottom (and follow), page (Log tab)
 //!   w          — toggle line wrap (Log tab)
+//!   space, ←/→ — toggle a checkbox, adjust a slider (Forms tab)
+//!   Esc, Ctrl-S — leave or save the notes editor (Forms tab)
+//!   Ctrl-P     — command palette
 //!   0-4        — jump to sidebar pane (Showcase tab)
 //!   q          — quit
 //!
 //! Mouse: click a tab label to switch tabs, click a pane to focus it,
 //! click a list / table row to select it, and scroll lists, tables and
-//! the log with the wheel.
+//! the log with the wheel. Checkboxes and sliders take clicks and
+//! drags, and a click on a toast dismisses it.
 
 const std = @import("std");
 const vaxis = @import("vaxis");
@@ -124,6 +133,38 @@ const log_layout = zest.hsplit(.{
 
 const LogFocus = zest.Layout.FocusStateType(log_layout);
 
+// Forms tab body — a block of option controls above a notes editor,
+// both in one domain so Tab moves between them, and a hint strip
+// underneath. The options pane is fixed-height because its controls
+// are; the editor takes whatever room is left.
+const forms_layout = zest.hsplit(.{
+    .children = &.{
+        zest.domain(.{
+            .id        = "form",
+            .direction = zest.Direction.vertical,
+            .size      = .{ .fraction = 1 },
+            .children  = &.{
+                zest.pane(.{ .id = "options", .size = .{ .fixed = 7 } }),
+                zest.pane(.{ .id = "notes",   .size = .{ .fraction = 1 } }),
+            },
+        }),
+        zest.pane(.{ .id = "forms_status", .size = .{ .fixed = 1 }, .focusable = false }),
+    },
+});
+
+const FormsFocus = zest.Layout.FocusStateType(forms_layout);
+
+// The options pane's controls, in the order j/k steps through them.
+const FormControl = enum { sound, fog, difficulty, turn_timer };
+
+// Room for the notes editor. Enough for a few paragraphs; the editor
+// refuses input past it rather than allocating.
+const notes_capacity: usize = 1024;
+
+// Upper bound on styled ranges for one log draw. Two per line covers a
+// full log of short lines; past it the remaining lines draw unstyled.
+const log_span_capacity: usize = 1024;
+
 // Byte capacity of the demo's event log. When an append would
 // overflow, the oldest lines are dropped — a bounded log is what a
 // long-running app would keep anyway, and it keeps State fixed-size.
@@ -159,6 +200,10 @@ const TabSpec = struct {
     draw:        *const fn (*State, vaxis.Window, zest.DefaultTheme) void,
     update:      *const fn (*State, vaxis.Key) zest.UpdateResult,
     mouse:       *const fn (*State, vaxis.Mouse) zest.UpdateResult,
+    /// Sees keys before the global shortcuts do. A tab with a text
+    /// editor needs this, or typing an "h" or a "q" into it would
+    /// switch tabs or quit. Returning null hands the key on.
+    claim:       ?*const fn (*State, vaxis.Key) ?zest.UpdateResult = null,
 };
 
 const tabs = [_]TabSpec{
@@ -183,6 +228,37 @@ const tabs = [_]TabSpec{
         .update      = updateLogTab,
         .mouse       = mouseLogTab,
     },
+    .{
+        .label       = "Forms",
+        .activeFocus = formsActiveFocus,
+        .draw        = drawFormsTab,
+        .update      = updateFormsTab,
+        .mouse       = mouseFormsTab,
+        .claim       = claimFormsKey,
+    },
+};
+
+// Everything the command palette offers. Labels are what the user
+// searches; the action is what the demo does with a pick. The tab
+// entries are generated from the tab table so a new tab shows up in
+// the palette without a second edit.
+const PaletteAction = union(enum) { tab: usize, toggle_wrap, help, quit };
+const PaletteEntry = struct { label: []const u8, action: PaletteAction };
+const palette_entries = blk: {
+    const others = [_]PaletteEntry{
+        .{ .label = "Toggle log wrap", .action = .toggle_wrap },
+        .{ .label = "Show help",       .action = .help        },
+        .{ .label = "Quit",            .action = .quit        },
+    };
+    var arr: [tabs.len + others.len]PaletteEntry = undefined;
+    for (tabs, 0..) |t, i| arr[i] = .{ .label = "Go to " ++ t.label, .action = .{ .tab = i } };
+    for (others, tabs.len..) |e, i| arr[i] = e;
+    break :blk arr;
+};
+const palette_labels = blk: {
+    var arr: [palette_entries.len][]const u8 = undefined;
+    for (palette_entries, 0..) |e, i| arr[i] = e.label;
+    break :blk arr;
 };
 
 // Labels the Tab widget consumes — derived from `tabs` at comptime
@@ -388,6 +464,25 @@ const State = struct {
     /// Draw-time scratch for the log status strip. Same lifetime
     /// rules as the other label buffers.
     log_status_buf:    [64]u8,
+    /// Colour ranges for the log, rebuilt from the text on every
+    /// draw. Rebuilding is cheaper to get right than keeping stored
+    /// ranges in step with lines dropped from the front of the log.
+    log_spans:         [log_span_capacity]zest.TextView(zest.Color).Span,
+    /// Source of timestamps for toast expiry.
+    io:                std.Io,
+    /// Focus state for the forms tab.
+    forms_focus:       FormsFocus,
+    /// Which control in the options pane keys act on.
+    form_control:      FormControl,
+    sound:             zest.Checkbox(zest.Color),
+    fog:               zest.Checkbox(zest.Color),
+    difficulty:        zest.Slider(zest.Color),
+    turn_timer:        zest.Slider(zest.Color),
+    /// Draw-time scratch for the two slider readouts.
+    slider_value_bufs: [2][16]u8,
+    notes:             zest.TextArea(zest.Color, notes_capacity),
+    palette:           zest.CommandPalette(zest.Color, palette_entries.len),
+    toasts:            zest.Toast(zest.Color, 4),
 };
 
 fn activeFocus(state: *State) *zest.FocusStack {
@@ -404,6 +499,14 @@ fn dashboardActiveFocus(state: *State) *zest.FocusStack {
 
 fn logActiveFocus(state: *State) *zest.FocusStack {
     return zest.Layout.focusStateActiveFocus(log_layout, &state.log_focus);
+}
+
+fn formsActiveFocus(state: *State) *zest.FocusStack {
+    return zest.Layout.focusStateActiveFocus(forms_layout, &state.forms_focus);
+}
+
+fn toast(state: *State, kind: zest.ToastKind, text: []const u8) void {
+    state.toasts.show(kind, text, std.Io.Timestamp.now(state.io, .awake));
 }
 
 /// Append `line` plus a newline to the event log. When the buffer
@@ -542,6 +645,18 @@ const progress_sparkline = zest.Sparkline(zest.Color){
 };
 
 const title_bar = zest.TitleBar(zest.Color){};
+
+// Shared look for the forms tab's controls: the active control is
+// blue and bold, the rest recede to grey, labels stay readable.
+const form_checkbox_chrome = zest.Checkbox(zest.Color){
+    .box_style   = .{ .focused = .{ .fg = .color_4, .text = .{ .bold = true } }, .unfocused = .{ .fg = .color_8 } },
+    .label_style = .{ .fg = .color_7 },
+};
+const form_slider_chrome = zest.Slider(zest.Color){
+    .filled_style = .{ .fg = .color_4 },
+    .empty_style  = .{ .fg = .color_8 },
+    .knob_style   = .{ .focused = .{ .fg = .color_4, .text = .{ .bold = true } }, .unfocused = .{ .fg = .color_7 } },
+};
 
 // --- Showcase widget instances ----------------------------------------------
 //
@@ -919,7 +1034,7 @@ fn draw(state: *State, win: vaxis.Window) void {
         .width = footer_win.width -| 2,
     });
     zest.Text.draw(footer_keys,
-        "h/l: tab  j/k: navigate  /: search  ?: help  q: quit",
+        "h/l: tab  j/k: navigate  /: search  Ctrl-P: commands  ?: help  q: quit",
         zest.DefaultStyle{ .fg = .color_7 }, theme, .{});
 
     // Popups overlay the active tab when open. Drawn last so
@@ -928,6 +1043,10 @@ fn draw(state: *State, win: vaxis.Window) void {
     // only one popup is ever open at once — no ordering concern.
     drawHelpPopup(state, win, theme);
     drawSearchPopup(state, win, theme);
+    state.palette.draw(win, &palette_labels, theme);
+    // Toasts go above everything, popups included: a notice raised by
+    // a palette pick has to be visible as the palette closes.
+    state.toasts.draw(content_win, theme);
 }
 
 /// Single-row child inside a popup body, insetting the left/right
@@ -975,6 +1094,7 @@ fn drawHelpPopup(state: *State, win: vaxis.Window, theme: zest.DefaultTheme) voi
         .{ .key = " 1 - 4",   .desc = "Jump to sidebar pane (Showcase tab)"     },
         .{ .key = " 0",       .desc = "Jump to the main pane (Showcase tab)"    },
         .{ .key = " /",       .desc = "Search — jump files list to first match" },
+        .{ .key = " Ctrl-P",  .desc = "Command palette"                         },
         .{ .key = " ?",       .desc = "Toggle this help"                        },
         .{ .key = " Esc",     .desc = "Close this popup"                        },
         .{ .key = " q",       .desc = "Quit"                                    },
@@ -1058,7 +1178,8 @@ fn drawLogTab(state: *State, content_win: vaxis.Window, theme: zest.DefaultTheme
     const inner = p.events.win.child(.{
         .border = .{ .where = .all, .style = theme.resolve(border_styles.pick(p.events.focused)) },
     });
-    state.log_view.draw(inner, state.log_buf[0..state.log_len], theme);
+    const log_text = state.log_buf[0..state.log_len];
+    state.log_view.drawStyled(inner, log_text, logSpans(state, log_text), theme);
 
     const log = state.log_buf[0..state.log_len];
     const status = std.fmt.bufPrint(&state.log_status_buf, " {d} lines  ·  {s}  ·  wrap {s}", .{
@@ -1067,6 +1188,101 @@ fn drawLogTab(state: *State, content_win: vaxis.Window, theme: zest.DefaultTheme
         if (state.log_view.wrap) "on" else "off",
     }) catch "";
     zest.Text.draw(p.log_status.win, status, zest.DefaultStyle{ .fg = .color_8 }, theme, .{});
+}
+
+/// Colour ranges for the log's fixed-column prefix: the timestamp
+/// dimmed so the eye skips it, and each source in its own colour so
+/// lines from one source can be followed down the page.
+fn logSpans(state: *State, text: []const u8) []const zest.TextView(zest.Color).Span {
+    const stamp_len = "[00:00.0]".len;
+    const source_len = 9;
+    const source_colors = [_]zest.Color{ .color_4, .color_2, .color_3, .color_5, .color_6 };
+    var n: usize = 0;
+    var start: usize = 0;
+    while (start < text.len and n + 2 <= state.log_spans.len) {
+        const end = std.mem.indexOfScalarPos(u8, text, start, '\n') orelse text.len;
+        const line = text[start..end];
+        // Lines not in the mock event format are left plain rather
+        // than coloured on a guess.
+        if (line.len > stamp_len + 1 + source_len and line[0] == '[') {
+            const source = std.mem.trimEnd(u8, line[stamp_len + 1 ..][0..source_len], " ");
+            var hash: usize = 0;
+            for (source) |b| hash +%= b;
+            state.log_spans[n] = .{ .start = start, .len = stamp_len, .style = .{ .fg = .color_8 } };
+            state.log_spans[n + 1] = .{
+                .start = start + stamp_len + 1,
+                .len = source.len,
+                .style = .{ .fg = source_colors[hash % source_colors.len], .text = .{ .bold = true } },
+            };
+            n += 2;
+        }
+        start = end + 1;
+    }
+    return state.log_spans[0..n];
+}
+
+fn drawFormsTab(state: *State, content_win: vaxis.Window, theme: zest.DefaultTheme) void {
+    if (content_win.width == 0 or content_win.height == 0) return;
+
+    const p = zest.Layout.panelsFromState(forms_layout, content_win,
+        .{ .x = 0, .y = 0, .width = content_win.width, .height = content_win.height },
+        &state.forms_focus);
+
+    const options = p.options.win.child(.{
+        .border = .{ .where = .all, .style = theme.resolve(border_styles.pick(p.options.focused)) },
+    });
+    drawFormOptions(state, options, p.options.focused, theme);
+
+    const notes = p.notes.win.child(.{
+        .border = .{ .where = .all, .style = theme.resolve(border_styles.pick(p.notes.focused)) },
+    });
+    state.notes.draw(notes, p.notes.focused, theme);
+
+    const hint = if (p.notes.focused)
+        " typing edits the notes  ·  Esc: back to options  ·  Ctrl-S: save"
+    else
+        " j/k: choose  ·  space: toggle  ·  ←/→: adjust  ·  Tab: notes  ·  Ctrl-P: commands";
+    zest.Text.draw(p.forms_status.win, hint, zest.DefaultStyle{ .fg = .color_8 }, theme, .{});
+}
+
+/// One inset row of the options pane, so controls do not sit flush
+/// against the border.
+fn formRow(win: vaxis.Window, y: u16) vaxis.Window {
+    return win.child(.{ .x_off = 1, .y_off = y, .width = win.width -| 2, .height = 1 });
+}
+
+fn drawFormOptions(state: *State, win: vaxis.Window, focused: bool, theme: zest.DefaultTheme) void {
+    if (win.height < 5) return;
+    const active = state.form_control;
+    state.sound.draw(formRow(win, 0), "Sound effects", focused and active == .sound, theme);
+    state.fog.draw(formRow(win, 1), "Fog of war", focused and active == .fog, theme);
+
+    const difficulty = std.fmt.bufPrint(&state.slider_value_bufs[0], "{d} of 5", .{state.difficulty.value}) catch "";
+    drawFormSlider(&state.difficulty, formRow(win, 3), "Difficulty", difficulty, focused and active == .difficulty, theme);
+
+    const timer = if (state.turn_timer.value == 0)
+        "off"
+    else
+        std.fmt.bufPrint(&state.slider_value_bufs[1], "{d} s", .{state.turn_timer.value}) catch "";
+    drawFormSlider(&state.turn_timer, formRow(win, 4), "Turn timer", timer, focused and active == .turn_timer, theme);
+}
+
+/// A slider between a fixed-width label and its readout, so the
+/// tracks of stacked sliders line up.
+fn drawFormSlider(
+    slider: *zest.Slider(zest.Color),
+    row: vaxis.Window,
+    label: []const u8,
+    readout: []const u8,
+    focused: bool,
+    theme: zest.DefaultTheme,
+) void {
+    const label_w: u16 = 14;
+    const readout_w: u16 = 8;
+    if (row.width <= label_w + readout_w) return;
+    zest.Text.draw(row.child(.{ .width = label_w }), label, zest.DefaultStyle{ .fg = .color_7 }, theme, .{});
+    slider.draw(row.child(.{ .x_off = label_w, .width = row.width - label_w - readout_w }), focused, theme);
+    zest.Text.draw(row.child(.{ .x_off = row.width - readout_w + 1 }), readout, zest.DefaultStyle{ .fg = .color_7 }, theme, .{});
 }
 
 fn drawDashboardOverview(state: *State, win: vaxis.Window, theme: zest.DefaultTheme) void {
@@ -1117,6 +1333,14 @@ fn update(state: *State, event: zest.Event, alloc: std.mem.Allocator) zest.Updat
     _ = alloc;
     switch (event) {
         .key_press => |key| {
+            // The palette is modal and opened over everything else,
+            // so while it is up it sees every key first.
+            switch (state.palette.handleKey(key, &palette_labels)) {
+                .ignored => {},
+                .handled, .dismissed => return .redraw,
+                .chosen => |i| return runPaletteAction(state, palette_entries[i].action),
+            }
+
             // Search popup takes priority when open — it's modal
             // AND routes keys into the TextInput, so no other
             // handler should see them. Esc cancels; Enter jumps
@@ -1164,6 +1388,15 @@ fn update(state: *State, event: zest.Event, alloc: std.mem.Allocator) zest.Updat
                 if (key.matches('q', .{}) or key.matches('c', .{ .ctrl = true })) return .quit;
                 return .idle;
             }
+            // A tab with an editor gets keys ahead of the global
+            // shortcuts below, so its text can contain any letter.
+            if (tabs[state.tab.active].claim) |claim| {
+                if (claim(state, key)) |result| return result;
+            }
+            if (key.matches('p', .{ .ctrl = true })) {
+                state.palette.open();
+                return .redraw;
+            }
             if (key.matches('?', .{})) {
                 state.help_popup.toggle();
                 return .redraw;
@@ -1186,6 +1419,17 @@ fn update(state: *State, event: zest.Event, alloc: std.mem.Allocator) zest.Updat
             return tabs[state.tab.active].update(state, key);
         },
         .mouse => |mouse| {
+            switch (state.palette.handleMouse(mouse, &palette_labels)) {
+                .ignored => {},
+                // Motion over the palette changes nothing on screen;
+                // every other event it takes may have.
+                .handled => return if (mouse.type == .motion) .idle else .redraw,
+                .dismissed => return .redraw,
+                .chosen => |i| return runPaletteAction(state, palette_entries[i].action),
+            }
+            // Toasts sit on top of everything else, so they get the
+            // first look at clicks.
+            if (state.toasts.handleMouse(mouse)) return .redraw;
             // Popups are modal for the mouse as for the keyboard: the
             // tab content underneath doesn't react while one is open.
             if (state.search_popup.is_open or state.help_popup.is_open) return .idle;
@@ -1204,6 +1448,7 @@ fn update(state: *State, event: zest.Event, alloc: std.mem.Allocator) zest.Updat
             // tick — best-effort cadence, may lurch under load.
             state.progress_fraction = @mod(state.progress_fraction + 0.005, 1.0);
             state.spinner.advance();
+            _ = state.toasts.expire(std.Io.Timestamp.now(state.io, .awake));
             state.tick_counter +%= 1;
             if (state.tick_counter % 5 == 0) appendMockLogLine(state);
             // Shift the showcase history buffer left by one and append the
@@ -1234,6 +1479,117 @@ fn update(state: *State, event: zest.Event, alloc: std.mem.Allocator) zest.Updat
         },
         else => return .idle,
     }
+}
+
+fn runPaletteAction(state: *State, action: PaletteAction) zest.UpdateResult {
+    switch (action) {
+        .tab => |i| {
+            state.tab.active = i;
+            var buf: [32]u8 = undefined;
+            toast(state, .info, std.fmt.bufPrint(&buf, "Switched to {s}", .{tabs[i].label}) catch tabs[i].label);
+        },
+        .toggle_wrap => {
+            state.log_view.wrap = !state.log_view.wrap;
+            toast(state, .info, if (state.log_view.wrap) "Log wrap on" else "Log wrap off");
+        },
+        .help => state.help_popup.open(),
+        .quit => return .quit,
+    }
+    return .redraw;
+}
+
+/// Keys the forms tab takes before the global shortcuts: everything
+/// the notes editor uses while it has focus, and the arrow and h/l
+/// keys while a slider is the active control.
+fn claimFormsKey(state: *State, key: vaxis.Key) ?zest.UpdateResult {
+    if (state.forms_focus.form.is(.notes)) {
+        if (key.matches(vaxis.Key.escape, .{})) {
+            state.forms_focus.form.set(.options);
+            return .redraw;
+        }
+        if (key.matches('s', .{ .ctrl = true })) {
+            var buf: [48]u8 = undefined;
+            const text = std.fmt.bufPrint(&buf, "Notes saved, {d} bytes", .{state.notes.value().len}) catch "Notes saved";
+            toast(state, .success, text);
+            return .redraw;
+        }
+        return if (state.notes.handleKey(key)) .redraw else null;
+    }
+    const slider = activeFormSlider(state) orelse return null;
+    const is_adjust = key.matches(vaxis.Key.left, .{}) or key.matches(vaxis.Key.right, .{}) or
+        key.matches('h', .{}) or key.matches('l', .{});
+    if (!is_adjust) return null;
+    // Claimed even when the value is already at its limit: letting
+    // the key through would switch tabs under the user's hand.
+    _ = slider.handleKey(key);
+    return .redraw;
+}
+
+fn activeFormSlider(state: *State) ?*zest.Slider(zest.Color) {
+    return switch (state.form_control) {
+        .difficulty => &state.difficulty,
+        .turn_timer => &state.turn_timer,
+        .sound, .fog => null,
+    };
+}
+
+fn updateFormsTab(state: *State, key: vaxis.Key) zest.UpdateResult {
+    if (!state.forms_focus.form.is(.options)) return .idle;
+    const last: usize = @typeInfo(FormControl).@"enum".fields.len - 1;
+    const index: usize = @intFromEnum(state.form_control);
+    if (key.matches('j', .{}) or key.matches(vaxis.Key.down, .{})) {
+        state.form_control = @enumFromInt(@min(index + 1, last));
+        return .redraw;
+    }
+    if (key.matches('k', .{}) or key.matches(vaxis.Key.up, .{})) {
+        state.form_control = @enumFromInt(index -| 1);
+        return .redraw;
+    }
+    if (key.matches(vaxis.Key.home, .{}) or key.matches(vaxis.Key.end, .{})) {
+        if (activeFormSlider(state)) |slider| _ = slider.handleKey(key);
+        return .redraw;
+    }
+    switch (state.form_control) {
+        .sound => if (state.sound.handleKey(key)) announceCheckbox(state, .sound),
+        .fog => if (state.fog.handleKey(key)) announceCheckbox(state, .fog),
+        .difficulty, .turn_timer => return .idle,
+    }
+    return .redraw;
+}
+
+fn announceCheckbox(state: *State, control: FormControl) void {
+    const text = switch (control) {
+        .sound => if (state.sound.checked) "Sound on" else "Sound off",
+        .fog => if (state.fog.checked) "Fog of war on" else "Fog of war off",
+        .difficulty, .turn_timer => return,
+    };
+    toast(state, .info, text);
+}
+
+fn mouseFormsTab(state: *State, mouse: vaxis.Mouse) zest.UpdateResult {
+    // Sliders go first: one being dragged owns the pointer even
+    // after it leaves the track.
+    if (state.difficulty.handleMouse(mouse)) return selectFormControl(state, .difficulty);
+    if (state.turn_timer.handleMouse(mouse)) return selectFormControl(state, .turn_timer);
+    const focused = focusClickedPane(forms_layout, &state.forms_focus, state.content_area, mouse);
+    if (state.sound.handleMouse(mouse)) {
+        announceCheckbox(state, .sound);
+        return selectFormControl(state, .sound);
+    }
+    if (state.fog.handleMouse(mouse)) {
+        announceCheckbox(state, .fog);
+        return selectFormControl(state, .fog);
+    }
+    const edited = state.notes.handleMouse(mouse);
+    return if (focused or edited) .redraw else .idle;
+}
+
+/// Makes the clicked control the active one, so keys that follow act
+/// on what the user just touched.
+fn selectFormControl(state: *State, control: FormControl) zest.UpdateResult {
+    state.forms_focus.form.set(.options);
+    state.form_control = control;
+    return .redraw;
 }
 
 fn updateDashboardTab(state: *State, key: vaxis.Key) zest.UpdateResult {
@@ -1405,6 +1761,56 @@ pub fn main(init: std.process.Init) !void {
         .log_len           = 0,
         .log_view          = .{ .style = .{ .fg = .color_7 }, .follow = true },
         .log_status_buf    = undefined,
+        .log_spans         = undefined,
+        .io                = init.io,
+        .forms_focus       = zest.Layout.focusStateInit(forms_layout),
+        .form_control      = .sound,
+        .sound             = form_checkbox_chrome,
+        .fog               = form_checkbox_chrome,
+        .difficulty        = blk: {
+            var sl = form_slider_chrome;
+            sl.min = 1;
+            sl.max = 5;
+            sl.value = 3;
+            break :blk sl;
+        },
+        .turn_timer        = blk: {
+            var sl = form_slider_chrome;
+            sl.min = 0;
+            sl.max = 120;
+            sl.step = 15;
+            sl.value = 45;
+            break :blk sl;
+        },
+        .slider_value_bufs = undefined,
+        .notes             = .{
+            .placeholder       = "Battle notes. Esc leaves the editor, Ctrl-S saves.",
+            .placeholder_style = .{ .fg = .color_8 },
+            .style             = .{ .fg = .color_7 },
+        },
+        .palette           = .{
+            .popup = .{
+                .width          = .{ .fixed = 40 },
+                .height         = .{ .fixed = 12 },
+                .title          = " Commands ",
+                .title_style    = .{ .fg = .background, .bg = .color_2, .text = .{ .bold = true } },
+                .border_style   = .{ .fg = .color_2 },
+                .body_style     = .{ .bg = .color_0 },
+            },
+            .input = .{
+                .placeholder       = "type to filter...",
+                .placeholder_style = .{ .fg = .color_8, .bg = .color_0 },
+                .style             = .{ .fg = .color_7, .bg = .color_0 },
+            },
+            .list = .{ .widget_theme = zest.mocha_widget },
+            .empty_style = .{ .fg = .color_8, .bg = .color_0 },
+        },
+        .toasts            = .{ .styles = .init(.{
+            .info    = .{ .fg = .background, .bg = .color_4 },
+            .success = .{ .fg = .background, .bg = .color_2 },
+            .warning = .{ .fg = .background, .bg = .color_3 },
+            .failure = .{ .fg = .background, .bg = .color_1 },
+        }) },
     };
     appendLog(&state, "[00:00.0] zest       demo started; new events arrive every half second");
 
