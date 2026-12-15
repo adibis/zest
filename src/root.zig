@@ -51,6 +51,8 @@ pub const TextView            = @import("widgets/text_view.zig").TextView;      
 pub const TextArea            = @import("widgets/text_area.zig").TextArea;           // generic: TextArea(C, max_len)
 pub const CommandPalette      = @import("widgets/command_palette.zig").CommandPalette; // generic: CommandPalette(C, capacity)
 pub const CommandPaletteOutcome = @import("widgets/command_palette.zig").Outcome;
+pub const Toast               = @import("widgets/toast.zig").Toast;                  // generic: Toast(C, capacity)
+pub const ToastKind           = @import("widgets/toast.zig").Kind;
 pub const Checkbox            = @import("widgets/checkbox.zig").Checkbox;            // generic: Checkbox(C)
 pub const Slider              = @import("widgets/slider.zig").Slider;                // generic: Slider(C)
 pub const PanelsType = @import("widgets/box.zig").PanelsType;
@@ -102,6 +104,7 @@ test {
     _ = @import("widgets/text_view.zig");
     _ = @import("widgets/text_area.zig");
     _ = @import("widgets/command_palette.zig");
+    _ = @import("widgets/toast.zig");
     _ = @import("widgets/checkbox.zig");
     _ = @import("widgets/slider.zig");
     // Tutorial widget — kept in the test block so docs and code
