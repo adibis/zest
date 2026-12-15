@@ -1550,6 +1550,11 @@ fn update(state: *State, event: zest.Event, alloc: std.mem.Allocator) zest.Updat
     _ = alloc;
     switch (event) {
         .key_press => |key| {
+            // Ctrl-C is the terminal's universal way out, so it is
+            // honoured before any popup, menu or dialog can swallow
+            // it as one of its own keys.
+            if (key.matches('c', .{ .ctrl = true })) return .quit;
+
             // The palette is modal and opened over everything else,
             // so while it is up it sees every key first.
             switch (state.palette.handleKey(key, &palette_labels)) {
@@ -1589,8 +1594,8 @@ fn update(state: *State, event: zest.Event, alloc: std.mem.Allocator) zest.Updat
                     state.search_input.clear();
                     return .redraw;
                 }
-                // q / Ctrl-C still quit even from inside the modal.
-                if (key.matches('q', .{ .ctrl = true }) or key.matches('c', .{ .ctrl = true })) return .quit;
+                // Plain q is text here, so Ctrl-Q stands in for it.
+                if (key.matches('q', .{ .ctrl = true })) return .quit;
                 state.search_input.handleKey(key);
                 return .redraw;
             }
