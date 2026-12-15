@@ -179,9 +179,17 @@ const style = border.pick(panel.focused);
 
 `Checkbox(C)` and `Slider(C)` are the boolean and integer-range controls a settings screen needs; both take keys, clicks and (for the slider) drags, and the slider snaps mouse positions to the same step grid its keys use. `CommandPalette(C, capacity)` composes `Popup`, `TextInput` and `List` into a modal, in-order-letter search over labels the app passes on each call, and reports a pick as an index. `Toast(C, capacity)` stacks short notices in the bottom-right corner and expires them on timestamps the caller supplies, so dropped ticks never keep a notice up longer than promised.
 
+### Declared Keys & Choices
+
+`Keymap(Action, bindings)` takes an enum of actions and a comptime table of their keys, and builds dispatch (`match(key) ?Action`), help rows, a footer hint line and per-action key labels from that one table, so a help screen can never advertise a key that does nothing. The table is checked while compiling: an action with no binding, an action listed twice, or one chord bound to two actions is a build error. The choice widgets take their options from an enum the same way: `RadioGroup(C, E)` shows every option, `Select(C, E)` shows the current one and opens a menu (with a comptime `natural_width` for sizing a fixed pane), and `Confirm(C, Answer)` asks a question whose answers are the enum's fields, so the reply is a value the app switches on exhaustively. Labels default to the tag names as phrases, or come from a `label` function the enum declares. `Button(C)` is the plain push button the dialog is built from.
+
+### Hierarchies & Comparisons
+
+`Tree(C, capacity)` shows a collapsible outline over a flat depth-first list of `TreeNode`s the app owns, keeping which branches are open in a fixed-capacity bit set, so it never allocates. `BarChart(C)` draws labelled bars sideways or upright with 1/8-cell ends, against a fixed maximum or the largest value; `barsOf(E, values)` builds one bar per enum field, so a fixed set of categories is declared once.
+
 ### Mouse Input
 
-`RunOpts.mouse = true` turns on terminal mouse reporting; clicks, drags, motion and wheel ticks arrive in `update` as `.mouse` events. Because `update` has no window, mouse-aware widgets record a `HitArea` when they draw and hit-test against it: `List`, `Table` and `Tab` select what was clicked, `Checkbox`, `Slider`, `TextArea`, `CommandPalette` and `Toast` act on clicks, and `List`, `Table`, `TextView`, `TextArea` and `Slider` respond to the wheel. At the layout level, `Layout.paneAt` maps a pointer position to a typed pane-id enum and `Layout.focusStateFocusPane` focuses it, so click-to-focus is two calls:
+`RunOpts.mouse = true` turns on terminal mouse reporting; clicks, drags, motion and wheel ticks arrive in `update` as `.mouse` events. Because `update` has no window, mouse-aware widgets record a `HitArea` when they draw and hit-test against it: `List`, `Table` and `Tab` select what was clicked, `Checkbox`, `Slider`, `RadioGroup`, `Select`, `Button`, `Confirm`, `Tree`, `TextArea`, `CommandPalette` and `Toast` act on clicks, and `List`, `Table`, `TextView`, `TextArea`, `Slider`, `Select` and `Tree` respond to the wheel. At the layout level, `Layout.paneAt` maps a pointer position to a typed pane-id enum and `Layout.focusStateFocusPane` focuses it, so click-to-focus is two calls:
 
 ```zig
 if (zest.Layout.paneAt(layout, state.area, mouse)) |pane|
@@ -212,7 +220,7 @@ All memory allocated during a render pass lives in a frame-scoped arena that is 
 
 ## Demo
 
-![Zest demo — a quick lap of the Showcase widget gallery, the Dashboard's gauges, sparkline and process table, the Log's following TextView with soft wrap, and the Forms tab's checkboxes, sliders and notes editor with toasts confirming each action, ending with the command palette switching tabs](docs/img/demo.gif)
+![Zest demo — a quick lap of the Showcase widget gallery, the Dashboard's gauges, sparkline and process table, the Log's following TextView with soft wrap, and the Forms tab's checkboxes and sliders, and a turn played on the Campaign tab through a tree, radio group, dropdown, confirm dialog and bar chart, ending with the command palette switching tabs](docs/img/demo.gif)
 
 ---
 
@@ -359,8 +367,11 @@ gallery + tick-driven bottom strip; the **Dashboard** tab carries a
 worked system-stats view (CPU/RAM gauges, network sparkline, process
 table); the **Log** tab carries a growing event log in a `TextView`
 with coloured timestamps and sources; the **Forms** tab carries
-checkboxes, sliders and a notes `TextArea`. `h` / `l` (or `←` / `→`)
-switch tabs, `Ctrl-P` opens a command palette from anywhere, actions
+checkboxes, sliders and a notes `TextArea`; the **Campaign** tab
+plays a small turn-based screen with a `Tree`, a `RadioGroup`, a
+`Select`, a `Confirm` dialog and a `BarChart`, all driven by enums.
+`h` / `l` (or `←` / `→`) switch tabs, `Ctrl-P` opens a command palette
+from anywhere, the footer and help come from a `Keymap`, actions
 confirm with toasts, and the mouse works throughout.
 
 ```bash
@@ -384,7 +395,7 @@ zig build bench       # run the latency benchmark (ReleaseFast)
 | 7 — Release | Tabbed multi-view demo (`zig build run`, Showcase + Dashboard tabs), benchmark harness (`bench/`, `zig build bench`), `docs/`, v0.1.3 release tag | ✅ Complete |
 | 8 — Input & Interactivity | `TextInput(C, max_len)` with cursor, placeholder and horizontal scroll; `TextView(C)` with pager keys, soft wrap and follow mode; `RunOpts.mouse`, `HitArea`, `Layout.paneAt` / `focusStateFocusPane` click-to-focus, mouse handling on `List` / `Table` / `Tab` / `TextView` | ✅ Complete |
 | 9 — Forms & Composition | `Checkbox(C)`, `Slider(C)`, multi-line `TextArea(C, max_len)`, `CommandPalette(C, capacity)` built from Popup + TextInput + List, styled ranges via `TextView.drawStyled`, timed `Toast(C, capacity)` notices; demo Forms tab, Ctrl-P palette and toasts | ✅ Complete |
-| 10 — Declared Input & Choice | Comptime `Keymap` that drives dispatch, footer hints and help from one binding table; enum-driven `RadioGroup(C, E)` and `Select(C, E)`; `Button(C)` and a typed `Confirm` dialog; `Tree(C)`; `BarChart(C)` | 🚧 In progress |
+| 10 — Declared Input & Choice | Comptime `Keymap` that drives dispatch, footer hints and help from one binding table; enum-driven `RadioGroup(C, E)` and `Select(C, E)`; `Button(C)` and a typed `Confirm(C, Answer)` dialog; `Tree(C, capacity)`; `BarChart(C)`; `Table` column gaps; demo Campaign tab | ✅ Complete |
 
 ---
 
