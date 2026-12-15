@@ -124,6 +124,8 @@ pub fn Tree(comptime C: type, comptime capacity: usize) type {
             const at = self.area.hit(mouse) orelse return false;
             const list = usable(nodes);
             if (list.len == 0) return true;
+            self.selected = @min(self.selected, list.len - 1);
+            self.revealSelected(list);
             switch (mouse.button) {
                 .wheel_up => self.selected = self.previousVisible(list, self.selected) orelse self.selected,
                 .wheel_down => self.selected = self.nextVisible(list, self.selected) orelse self.selected,
@@ -401,6 +403,20 @@ test "Tree.handleKey: steps from the visible branch when the selection was hidde
     t.selected = 3;
     t.expanded.unset(0);
     try std.testing.expect(t.handleKey(typed('j'), &army));
+    try std.testing.expectEqual(@as(usize, 5), t.selected);
+}
+
+test "Tree.handleMouse: the wheel steps from the visible branch when the selection was hidden" {
+    var screen = try vaxis.Screen.init(std.testing.allocator, .{ .rows = 6, .cols = 24, .x_pixel = 0, .y_pixel = 0 });
+    defer screen.deinit(std.testing.allocator);
+    var t: T = .{};
+    t.draw(makeWin(&screen, 24, 6), &army, true, catppuccin_mocha);
+    t.expandAll(&army);
+    t.selected = 3;
+    t.expanded.unset(0);
+    var wheel = click(2, 0);
+    wheel.button = .wheel_down;
+    try std.testing.expect(t.handleMouse(wheel, &army));
     try std.testing.expectEqual(@as(usize, 5), t.selected);
 }
 
