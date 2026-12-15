@@ -238,6 +238,35 @@ const tabs = [_]TabSpec{
     },
 };
 
+// Keys that work on every tab. Dispatch, the footer and the global
+// half of the help popup all read this one table.
+const GlobalAction = enum { switch_tab, search, palette, help, quit };
+const global_keys = zest.Keymap(GlobalAction, &.{
+    .{ .action = .switch_tab, .help = "Switch tabs",
+       .keys = &.{ .of('h'), .of('l'), .of(vaxis.Key.left), .of(vaxis.Key.right) },
+       .hint = .{ .text = "tab", .keys = 2 } },
+    .{ .action = .search, .keys = &.{.of('/')}, .help = "Search the files list",
+       .hint = .{ .text = "search" } },
+    .{ .action = .palette, .keys = &.{.ctrl('p')}, .help = "Command palette",
+       .hint = .{ .text = "commands" } },
+    .{ .action = .help, .keys = &.{.of('?')}, .help = "Toggle this help",
+       .hint = .{ .text = "help" } },
+    .{ .action = .quit, .keys = &.{ .of('q'), .ctrl('c') }, .help = "Quit",
+       .hint = .{ .text = "quit" } },
+});
+
+// Keys the widgets inside a tab handle themselves. They are listed
+// for the help popup only; the widgets decide what they do.
+const view_help = [_]zest.HelpRow{
+    .{ .keys = "j/k",    .text = "Navigate the focused list, table or log" },
+    .{ .keys = "g/G",    .text = "Log top / bottom; G resumes following"   },
+    .{ .keys = "w",      .text = "Toggle line wrap (Log tab)"              },
+    .{ .keys = "Ctrl-W", .text = "Switch domain (sidebar / main)"          },
+    .{ .keys = "1-4",    .text = "Jump to sidebar pane (Showcase tab)"     },
+    .{ .keys = "0",      .text = "Jump to the main pane (Showcase tab)"    },
+    .{ .keys = "Esc",    .text = "Close this popup"                        },
+};
+
 // Everything the command palette offers. Labels are what the user
 // searches; the action is what the demo does with a pick. The tab
 // entries are generated from the tab table so a new tab shows up in
@@ -1034,7 +1063,7 @@ fn draw(state: *State, win: vaxis.Window) void {
         .width = footer_win.width -| 2,
     });
     zest.Text.draw(footer_keys,
-        "h/l: tab  j/k: navigate  /: search  Ctrl-P: commands  ?: help  q: quit",
+        global_keys.hints,
         zest.DefaultStyle{ .fg = .color_7 }, theme, .{});
 
     // Popups overlay the active tab when open. Drawn last so
@@ -1087,22 +1116,15 @@ fn drawHelpPopup(state: *State, win: vaxis.Window, theme: zest.DefaultTheme) voi
     // punch through to terminal-default and break the surface.
     const body_bg: zest.Color = .color_0;
     const key_style:  zest.DefaultStyle = .{ .fg = .color_4, .bg = body_bg, .text = .{ .bold = true } };
-    const sep_style:  zest.DefaultStyle = .{ .fg = .color_8, .bg = body_bg };
     const desc_style: zest.DefaultStyle = .{ .fg = .color_7, .bg = body_bg };
 
-    const lines = [_]struct { key: []const u8, desc: []const u8 }{
-        .{ .key = " h / l",   .desc = "Switch tabs"                             },
-        .{ .key = " j / k",   .desc = "Navigate the focused list, table or log" },
-        .{ .key = " g / G",   .desc = "Log top / bottom; G resumes following"   },
-        .{ .key = " w",       .desc = "Toggle line wrap (Log tab)"              },
-        .{ .key = " Ctrl-W",  .desc = "Switch domain (sidebar / main)"          },
-        .{ .key = " 1 - 4",   .desc = "Jump to sidebar pane (Showcase tab)"     },
-        .{ .key = " 0",       .desc = "Jump to the main pane (Showcase tab)"    },
-        .{ .key = " /",       .desc = "Search — jump files list to first match" },
-        .{ .key = " Ctrl-P",  .desc = "Command palette"                         },
-        .{ .key = " ?",       .desc = "Toggle this help"                        },
-        .{ .key = " Esc",     .desc = "Close this popup"                        },
-        .{ .key = " q",       .desc = "Quit"                                    },
+    const lines = comptime global_keys.help ++ &view_help;
+    // Every key column is as wide as the widest, so the
+    // descriptions line up whatever the keys are.
+    const key_width = comptime blk: {
+        var widest: usize = 0;
+        for (lines) |l| widest = @max(widest, std.unicode.utf8CountCodepoints(l.keys) catch l.keys.len);
+        break :blk widest;
     };
     // Single inner-padding row at the top so the first line breathes
     // beneath the title bar.
@@ -1110,10 +1132,13 @@ fn drawHelpPopup(state: *State, win: vaxis.Window, theme: zest.DefaultTheme) voi
     for (lines) |l| {
         if (row >= body.height) break;
         _ = body.print(&.{
-            .{ .text = l.key,  .style = theme.resolve(key_style) },
-            .{ .text = "   ",  .style = theme.resolve(sep_style) },
-            .{ .text = l.desc, .style = theme.resolve(desc_style) },
-        }, .{ .row_offset = row, .col_offset = 1 });
+            .{ .text = l.keys, .style = theme.resolve(key_style) },
+        }, .{ .row_offset = row, .col_offset = 2, .wrap = .none });
+        // Clipped rather than wrapped: a wrapped tail would land on
+        // the next row and be partly painted over by its keys.
+        _ = body.print(&.{
+            .{ .text = l.text, .style = theme.resolve(desc_style) },
+        }, .{ .row_offset = row, .col_offset = 2 + key_width + 3, .wrap = .none });
         row += 1;
     }
 }
@@ -1390,7 +1415,7 @@ fn update(state: *State, event: zest.Event, alloc: std.mem.Allocator) zest.Updat
             if (state.help_popup.handleKey(key)) return .redraw;
             if (state.help_popup.is_open) {
                 // Modal: swallow non-Esc keys.
-                if (key.matches('q', .{}) or key.matches('c', .{ .ctrl = true })) return .quit;
+                if (global_keys.match(key) == .quit) return .quit;
                 return .idle;
             }
             // A tab with an editor gets keys ahead of the global
@@ -1398,27 +1423,27 @@ fn update(state: *State, event: zest.Event, alloc: std.mem.Allocator) zest.Updat
             if (tabs[state.tab.active].claim) |claim| {
                 if (claim(state, key)) |result| return result;
             }
-            if (key.matches('p', .{ .ctrl = true })) {
-                state.palette.open();
-                return .redraw;
-            }
-            if (key.matches('?', .{})) {
-                state.help_popup.toggle();
-                return .redraw;
-            }
-            if (key.matches('/', .{})) {
-                state.search_popup.open();
-                return .redraw;
-            }
-            if (key.matches('q', .{}) or key.matches('c', .{ .ctrl = true })) return .quit;
-
-            // Tab strip nav: h / l and arrow left / right.
-            const is_tab_key = key.matches('h', .{}) or key.matches('l', .{})
-                or key.matches(vaxis.Key.left, .{}) or key.matches(vaxis.Key.right, .{});
-            if (is_tab_key) {
-                state.tab.handleKey(key);
-                return .redraw;
-            }
+            if (global_keys.match(key)) |action| switch (action) {
+                .switch_tab => {
+                    // The tab strip knows which of the keys goes
+                    // which way.
+                    state.tab.handleKey(key);
+                    return .redraw;
+                },
+                .search => {
+                    state.search_popup.open();
+                    return .redraw;
+                },
+                .palette => {
+                    state.palette.open();
+                    return .redraw;
+                },
+                .help => {
+                    state.help_popup.toggle();
+                    return .redraw;
+                },
+                .quit => return .quit,
+            };
 
             // Per-tab content routing — same dispatch as draw.
             return tabs[state.tab.active].update(state, key);
@@ -1728,11 +1753,12 @@ pub fn main(init: std.process.Init) !void {
         .ram_label_buf     = undefined,
         .net_label_buf     = undefined,
         .help_popup        = .{
-            // 60% wide / 55% tall — big enough for the keybinding
-            // list to breathe, small enough that the active tab is
-            // still visible around the edges.
+            // 60% wide, so the active tab stays visible around the
+            // edges. Tall enough for every help row plus the border,
+            // title and a padding row above and below, so a new
+            // binding grows the popup instead of falling off it.
             .width          = .{ .percent = 60 },
-            .height         = .{ .percent = 55 },
+            .height         = .{ .fixed = global_keys.help.len + view_help.len + 5 },
             .title          = " Help ",
             .title_style    = .{ .fg = .background, .bg = .color_4, .text = .{ .bold = true } },
             .border_style   = .{ .fg = .color_4 },
