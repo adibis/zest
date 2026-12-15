@@ -8,6 +8,10 @@
 //! follows new lines until the user scrolls back, with timestamps and
 //! sources picked out in colour.
 //! Tab 3 (Forms): checkboxes, sliders and a multi-line notes editor.
+//! Tab 4 (Campaign): an order of battle in a collapsible tree, orders
+//! given through a radio group, a dropdown and a button, a confirm
+//! dialog to end the turn, and a bar chart of the standing on each
+//! front.
 //!
 //! Ctrl-P opens a command palette over any tab, and actions confirm
 //! themselves with toasts in the bottom-right corner.
@@ -27,6 +31,8 @@
 //!   w          — toggle line wrap (Log tab)
 //!   space, ←/→ — toggle a checkbox, adjust a slider (Forms tab)
 //!   Esc, Ctrl-S — leave or save the notes editor (Forms tab)
+//!   h/l, j/k   — open / close / move in the tree (Campaign tab)
+//!   e          — end the turn (Campaign tab orders)
 //!   Ctrl-P     — command palette
 //!   0-4        — jump to sidebar pane (Showcase tab)
 //!   q          — quit
@@ -34,7 +40,9 @@
 //! Mouse: click a tab label to switch tabs, click a pane to focus it,
 //! click a list / table row to select it, and scroll lists, tables and
 //! the log with the wheel. Checkboxes and sliders take clicks and
-//! drags, and a click on a toast dismisses it.
+//! drags, and a click on a toast dismisses it. On the Campaign tab a
+//! click picks a stance, opens the weather menu or a tree branch, and
+//! answers the end-turn dialog.
 
 const std = @import("std");
 const vaxis = @import("vaxis");
@@ -157,6 +165,68 @@ const FormsFocus = zest.Layout.FocusStateType(forms_layout);
 // The options pane's controls, in the order j/k steps through them.
 const FormControl = enum { sound, fog, difficulty, turn_timer };
 
+// Campaign tab body — the order of battle, the orders pane and the
+// standing on each front side by side, in one domain so Tab moves
+// between the two panes that take keys. The chart only shows state,
+// so it never takes focus.
+const campaign_layout = zest.hsplit(.{
+    .children = &.{
+        zest.domain(.{
+            .id        = "campaign",
+            .direction = zest.Direction.horizontal,
+            .size      = .{ .fraction = 1 },
+            .children  = &.{
+                zest.pane(.{ .id = "forces", .size = .{ .fixed = 26 } }),
+                zest.pane(.{ .id = "orders", .size = .{ .fixed = 40 } }),
+                zest.pane(.{ .id = "fronts", .size = .{ .fraction = 1 }, .focusable = false }),
+            },
+        }),
+        zest.pane(.{ .id = "campaign_status", .size = .{ .fixed = 1 }, .focusable = false }),
+    },
+});
+
+const CampaignFocus = zest.Layout.FocusStateType(campaign_layout);
+
+// The campaign's fixed sets. Each is an enum, so the radio group,
+// the select, the dialog and the chart all take their options,
+// labels and order straight from these declarations.
+const Front = enum { ford, hill_fort, supply_road };
+const Stance = enum { advance, hold, withdraw };
+const Weather = enum { clear, rain, fog, storm };
+const EndTurn = enum { end_turn, keep_planning };
+
+// The orders pane's controls, in the order j/k steps through them.
+const OrderControl = enum { stance, weather, end_turn };
+
+// Keys of the orders pane. A keymap of its own, so its footer hint
+// comes from the same table as its dispatch, as the global one does.
+const OrdersAction = enum { step, end_turn };
+const orders_keys = zest.Keymap(OrdersAction, &.{
+    .{ .action = .step, .help = "Choose an order",
+       .keys = &.{ .of('j'), .of('k'), .of(vaxis.Key.down), .of(vaxis.Key.up) },
+       .hint = .{ .text = "choose", .keys = 2 } },
+    .{ .action = .end_turn, .keys = &.{.of('e')}, .help = "End the turn",
+       .hint = .{ .text = "end turn" } },
+});
+
+const forces_nodes = [_]zest.TreeNode{
+    .{ .label = "First army",   .depth = 0 },
+    .{ .label = "Vanguard",     .depth = 1 },
+    .{ .label = "Scouts",       .depth = 2 },
+    .{ .label = "Sappers",      .depth = 2 },
+    .{ .label = "Main body",    .depth = 1 },
+    .{ .label = "Heavy foot",   .depth = 2 },
+    .{ .label = "Archers",      .depth = 2 },
+    .{ .label = "Reserve",      .depth = 1 },
+    .{ .label = "Allied host",  .depth = 0 },
+    .{ .label = "Cavalry",      .depth = 1 },
+    .{ .label = "Battle mages", .depth = 1 },
+};
+
+// Highest standing a front can reach; the chart's fixed scale, so
+// bars keep their meaning from turn to turn.
+const standing_max: f32 = 10;
+
 // Room for the notes editor. Enough for a few paragraphs; the editor
 // refuses input past it rather than allocating.
 const notes_capacity: usize = 1024;
@@ -235,6 +305,14 @@ const tabs = [_]TabSpec{
         .update      = updateFormsTab,
         .mouse       = mouseFormsTab,
         .claim       = claimFormsKey,
+    },
+    .{
+        .label       = "Campaign",
+        .activeFocus = campaignActiveFocus,
+        .draw        = drawCampaignTab,
+        .update      = updateCampaignTab,
+        .mouse       = mouseCampaignTab,
+        .claim       = claimCampaignKey,
     },
 };
 
@@ -510,6 +588,25 @@ const State = struct {
     /// Draw-time scratch for the two slider readouts.
     slider_value_bufs: [2][16]u8,
     notes:             zest.TextArea(zest.Color, notes_capacity),
+    /// Focus state for the campaign tab.
+    campaign_focus:    CampaignFocus,
+    /// Which control in the orders pane keys act on.
+    order_control:     OrderControl,
+    forces:            zest.Tree(zest.Color, forces_nodes.len),
+    stance:            zest.RadioGroup(zest.Color, Stance),
+    weather:           zest.Select(zest.Color, Weather),
+    end_turn_button:   zest.Button(zest.Color),
+    end_turn_confirm:  zest.Confirm(zest.Color, EndTurn),
+    turn:              u16,
+    standing:          std.EnumArray(Front, f32),
+    /// Draw-time scratch for each front's readout.
+    standing_bufs:     [@typeInfo(Front).@"enum".fields.len][8]u8,
+    /// Draw-time scratch for the chart's heading and the dialog's
+    /// question. Separate because screen cells point into the text
+    /// until the frame is rendered, so one buffer cannot serve two
+    /// strings in the same frame.
+    fronts_title_buf:  [48]u8,
+    question_buf:      [96]u8,
     palette:           zest.CommandPalette(zest.Color, palette_entries.len),
     toasts:            zest.Toast(zest.Color, 4),
     /// What Tab cycles while a modal is open: a single slot, so the
@@ -527,7 +624,7 @@ fn activeFocus(state: *State) *zest.FocusStack {
 
 fn anyModalOpen(state: *State) bool {
     return state.palette.isOpen() or state.search_popup.is_open or
-        state.help_popup.is_open;
+        state.help_popup.is_open or campaignModalOpen(state);
 }
 
 fn showcaseActiveFocus(state: *State) *zest.FocusStack {
@@ -544,6 +641,10 @@ fn logActiveFocus(state: *State) *zest.FocusStack {
 
 fn formsActiveFocus(state: *State) *zest.FocusStack {
     return zest.Layout.focusStateActiveFocus(forms_layout, &state.forms_focus);
+}
+
+fn campaignActiveFocus(state: *State) *zest.FocusStack {
+    return zest.Layout.focusStateActiveFocus(campaign_layout, &state.campaign_focus);
 }
 
 fn toast(state: *State, kind: zest.ToastKind, text: []const u8) void {
@@ -1084,6 +1185,7 @@ fn draw(state: *State, win: vaxis.Window) void {
     // only one popup is ever open at once — no ordering concern.
     drawHelpPopup(state, win, theme);
     drawSearchPopup(state, win, theme);
+    drawCampaignOverlays(state, win, theme);
     state.palette.draw(win, &palette_labels, theme);
     // Toasts go above everything, popups included: a notice raised by
     // a palette pick has to be visible as the palette closes. Every
@@ -1261,6 +1363,79 @@ fn logSpans(state: *State, text: []const u8) []const zest.TextView(zest.Color).S
         start = end + 1;
     }
     return state.log_spans[0..n];
+}
+
+fn drawCampaignTab(state: *State, content_win: vaxis.Window, theme: zest.DefaultTheme) void {
+    if (content_win.width == 0 or content_win.height == 0) return;
+
+    const p = zest.Layout.panelsFromState(campaign_layout, content_win,
+        .{ .x = 0, .y = 0, .width = content_win.width, .height = content_win.height },
+        &state.campaign_focus);
+
+    const forces = p.forces.win.child(.{
+        .border = .{ .where = .all, .style = theme.resolve(border_styles.pick(p.forces.focused)) },
+    });
+    state.forces.draw(forces.child(.{ .x_off = 1, .width = forces.width -| 1 }), &forces_nodes, p.forces.focused, theme);
+
+    const orders = p.orders.win.child(.{
+        .border = .{ .where = .all, .style = theme.resolve(border_styles.pick(p.orders.focused)) },
+    });
+    drawOrders(state, orders, p.orders.focused, theme);
+
+    const fronts = p.fronts.win.child(.{
+        .border = .{ .where = .all, .style = theme.resolve(border_styles.pick(false)) },
+    });
+    drawFronts(state, fronts, theme);
+
+    const hint = if (p.forces.focused)
+        " j/k: move  ·  h/l: close / open  ·  Tab: orders  ·  Ctrl-P: commands"
+    else
+        " " ++ orders_keys.hints ++ "  ←/→: stance  Enter: use  Tab: forces";
+    zest.Text.draw(p.campaign_status.win, hint, zest.DefaultStyle{ .fg = .color_8 }, theme, .{});
+}
+
+fn drawOrders(state: *State, win: vaxis.Window, focused: bool, theme: zest.DefaultTheme) void {
+    if (win.height < 7) return;
+    const active = state.order_control;
+    const heading = zest.DefaultStyle{ .fg = .color_8 };
+    zest.Text.draw(formRow(win, 0), "Stance", heading, theme, .{});
+    state.stance.draw(formRow(win, 1), focused and active == .stance, theme);
+    zest.Text.draw(formRow(win, 3), "Weather", heading, theme, .{});
+    const field = formRow(win, 4);
+    const Field = @TypeOf(state.weather);
+    state.weather.draw(field.child(.{ .width = Field.natural_width }), focused and active == .weather, theme);
+    state.end_turn_button.draw(formRow(win, 6), "End turn", focused and active == .end_turn, theme);
+}
+
+fn drawFronts(state: *State, win: vaxis.Window, theme: zest.DefaultTheme) void {
+    if (win.height < 3) return;
+    const title = std.fmt.bufPrint(&state.fronts_title_buf, "Standing after turn {d}", .{state.turn}) catch "Standing";
+    zest.Text.draw(formRow(win, 0), title, zest.DefaultStyle{ .fg = .color_7, .text = .{ .bold = true } }, theme, .{});
+
+    const Chart = zest.BarChart(zest.Color);
+    var bars = Chart.barsOf(Front, state.standing);
+    const colours = [_]zest.Color{ .color_4, .color_2, .color_5 };
+    for (&bars, 0..) |*bar, i| {
+        bar.text = std.fmt.bufPrint(&state.standing_bufs[i], "{d:.1}", .{bar.value}) catch "";
+        bar.style = .{ .fg = colours[i % colours.len] };
+    }
+    const chart: Chart = .{ .max = standing_max, .label_style = .{ .fg = .color_7 }, .text_style = .{ .fg = .color_7 } };
+    chart.draw(win.child(.{ .x_off = 1, .y_off = 2, .width = win.width -| 2 }), &bars, theme);
+}
+
+/// The weather menu and the end-turn dialog, drawn over everything
+/// but the palette and toasts. Each is only ever open on the
+/// campaign tab, because both hold every key and click until they
+/// close.
+fn drawCampaignOverlays(state: *State, win: vaxis.Window, theme: zest.DefaultTheme) void {
+    state.weather.drawMenu(win, theme);
+    if (!state.end_turn_confirm.isOpen()) return;
+    const question = std.fmt.bufPrint(&state.question_buf, "End turn {d}?\nStance: {s}  ·  Weather: {s}", .{
+        state.turn,
+        zest.RadioGroup(zest.Color, Stance).label(state.stance.value),
+        zest.Select(zest.Color, Weather).label(state.weather.value),
+    }) catch "End the turn?";
+    state.end_turn_confirm.draw(win, question, theme);
 }
 
 fn drawFormsTab(state: *State, content_win: vaxis.Window, theme: zest.DefaultTheme) void {
@@ -1469,6 +1644,10 @@ fn update(state: *State, event: zest.Event, alloc: std.mem.Allocator) zest.Updat
                 .dismissed => return .redraw,
                 .chosen => |i| return runPaletteAction(state, palette_entries[i].action),
             }
+            // The campaign's open menu or dialog is modal for the
+            // mouse too, the tab strip included: a tab switch would
+            // leave it open where its keys can no longer reach it.
+            if (campaignModalOpen(state)) return mouseCampaignTab(state, mouse);
             // Toasts sit on top of everything else, so they get the
             // first look at clicks.
             if (state.toasts.handleMouse(mouse)) return .redraw;
@@ -1632,6 +1811,140 @@ fn selectFormControl(state: *State, control: FormControl) zest.UpdateResult {
     state.forms_focus.form.set(.options);
     state.form_control = control;
     return .redraw;
+}
+
+fn campaignModalOpen(state: *State) bool {
+    return state.weather.is_open or state.end_turn_confirm.isOpen();
+}
+
+fn claimCampaignKey(state: *State, key: vaxis.Key) ?zest.UpdateResult {
+    // An open dialog or menu holds every key until it closes.
+    if (state.end_turn_confirm.isOpen()) return confirmResult(state, state.end_turn_confirm.handleKey(key));
+    if (state.weather.is_open) return weatherResult(state, state.weather.handleKey(key));
+    const sideways = key.matchesAny(&.{ 'h', 'l', vaxis.Key.left, vaxis.Key.right }, .{});
+    if (!sideways) return null;
+    // Sideways keys open and close branches of the tree and move the
+    // stance; letting them through would switch tabs instead.
+    if (state.campaign_focus.campaign.is(.forces)) {
+        _ = state.forces.handleKey(key, &forces_nodes);
+        return .redraw;
+    }
+    if (state.order_control != .stance) return null;
+    if (state.stance.handleKey(key)) announceStance(state);
+    return .redraw;
+}
+
+fn updateCampaignTab(state: *State, key: vaxis.Key) zest.UpdateResult {
+    if (state.campaign_focus.campaign.is(.forces)) {
+        return if (state.forces.handleKey(key, &forces_nodes)) .redraw else .idle;
+    }
+    if (orders_keys.match(key)) |action| switch (action) {
+        .step => {
+            const forward = key.matchesAny(&.{ 'j', vaxis.Key.down }, .{});
+            const last: usize = @typeInfo(OrderControl).@"enum".fields.len - 1;
+            const index: usize = @intFromEnum(state.order_control);
+            state.order_control = @enumFromInt(if (forward) @min(index + 1, last) else index -| 1);
+            return .redraw;
+        },
+        .end_turn => {
+            state.end_turn_confirm.open();
+            return .redraw;
+        },
+    };
+    switch (state.order_control) {
+        .stance => return .idle,
+        .weather => return weatherResult(state, state.weather.handleKey(key)) orelse .idle,
+        .end_turn => {
+            if (!state.end_turn_button.handleKey(key)) return .idle;
+            state.end_turn_confirm.open();
+            return .redraw;
+        },
+    }
+}
+
+fn mouseCampaignTab(state: *State, mouse: vaxis.Mouse) zest.UpdateResult {
+    if (state.end_turn_confirm.isOpen()) return confirmResult(state, state.end_turn_confirm.handleMouse(mouse));
+    if (state.weather.is_open) {
+        // Pointer motion over the menu changes nothing on screen.
+        if (mouse.type == .motion) return .idle;
+        return weatherResult(state, state.weather.handleMouse(mouse)) orelse .idle;
+    }
+    const focused = focusClickedPane(campaign_layout, &state.campaign_focus, state.content_area, mouse);
+    if (state.forces.handleMouse(mouse, &forces_nodes)) return .redraw;
+    if (state.stance.handleMouse(mouse)) {
+        announceStance(state);
+        return selectOrder(state, .stance);
+    }
+    if (state.weather.handleMouse(mouse) != .ignored) return selectOrder(state, .weather);
+    if (state.end_turn_button.handleMouse(mouse)) {
+        state.end_turn_confirm.open();
+        return selectOrder(state, .end_turn);
+    }
+    return if (focused) .redraw else .idle;
+}
+
+/// Makes the clicked control the active one, so keys that follow act
+/// on what the user just touched.
+fn selectOrder(state: *State, control: OrderControl) zest.UpdateResult {
+    state.campaign_focus.campaign.set(.orders);
+    state.order_control = control;
+    return .redraw;
+}
+
+fn confirmResult(state: *State, outcome: zest.ConfirmOutcome(EndTurn)) zest.UpdateResult {
+    switch (outcome) {
+        .ignored => return .idle,
+        .handled, .dismissed => return .redraw,
+        .answered => |answer| switch (answer) {
+            .end_turn => resolveTurn(state),
+            .keep_planning => {},
+        },
+    }
+    return .redraw;
+}
+
+fn weatherResult(state: *State, outcome: zest.SelectOutcome) ?zest.UpdateResult {
+    switch (outcome) {
+        .ignored => return null,
+        .handled => return .redraw,
+        .changed => {
+            var buf: [40]u8 = undefined;
+            const label = zest.Select(zest.Color, Weather).label(state.weather.value);
+            toast(state, .info, std.fmt.bufPrint(&buf, "Weather: {s}", .{label}) catch label);
+            return .redraw;
+        },
+    }
+}
+
+fn announceStance(state: *State) void {
+    var buf: [40]u8 = undefined;
+    const label = zest.RadioGroup(zest.Color, Stance).label(state.stance.value);
+    toast(state, .info, std.fmt.bufPrint(&buf, "Stance: {s}", .{label}) catch label);
+}
+
+/// Moves each front's standing by the stance, damped by the weather,
+/// with a per-front swing so the fronts do not move in lockstep.
+fn resolveTurn(state: *State) void {
+    const push: f32 = switch (state.stance.value) {
+        .advance => 1.5,
+        .hold => 0.5,
+        .withdraw => -1.0,
+    };
+    const damping: f32 = switch (state.weather.value) {
+        .clear => 1.0,
+        .rain => 0.7,
+        .fog => 0.5,
+        .storm => 0.3,
+    };
+    const turn: f32 = @floatFromInt(state.turn);
+    inline for (comptime std.enums.values(Front), 0..) |front, i| {
+        const swing = @sin(turn * @as(f32, @floatFromInt(i + 2)));
+        const next = state.standing.get(front) + push * damping + swing;
+        state.standing.set(front, std.math.clamp(next, 0, standing_max));
+    }
+    var buf: [40]u8 = undefined;
+    toast(state, .success, std.fmt.bufPrint(&buf, "Turn {d} ended", .{state.turn}) catch "Turn ended");
+    state.turn +|= 1;
 }
 
 fn updateDashboardTab(state: *State, key: vaxis.Key) zest.UpdateResult {
@@ -1832,6 +2145,48 @@ pub fn main(init: std.process.Init) !void {
             .style             = .{ .fg = .color_7 },
         },
         .modal_focus       = zest.FocusStack.init(zest.Focus.init(1)),
+        .campaign_focus    = zest.Layout.focusStateInit(campaign_layout),
+        .order_control     = .stance,
+        .forces            = blk: {
+            var tree: zest.Tree(zest.Color, forces_nodes.len) = .{
+                .label_style  = .{ .fg = .color_7 },
+                .marker_style = .{ .fg = .color_4 },
+                .widget_theme = zest.mocha_widget,
+            };
+            tree.expandAll(&forces_nodes);
+            break :blk tree;
+        },
+        .stance            = .{
+            .orientation        = .horizontal,
+            .spacing            = 2,
+            .mark_style         = .{ .focused = .{ .fg = .color_4, .text = .{ .bold = true } }, .unfocused = .{ .fg = .color_8 } },
+            .label_style        = .{ .fg = .color_7 },
+            .chosen_label_style = .{ .fg = .color_4, .text = .{ .bold = true } },
+        },
+        .weather           = .{
+            .field_style     = .{ .focused = .{ .fg = .background, .bg = .color_4 }, .unfocused = .{ .fg = .color_7, .bg = .color_0 } },
+            .menu_style      = .{ .fg = .color_7, .bg = .color_0 },
+            .highlight_style = .{ .fg = .background, .bg = .color_4 },
+            .border_style    = .{ .fg = .color_4 },
+        },
+        .end_turn_button   = .{
+            .style = .{ .focused = .{ .fg = .background, .bg = .color_3, .text = .{ .bold = true } }, .unfocused = .{ .fg = .color_3 } },
+        },
+        .end_turn_confirm  = .{
+            .popup = .{
+                .title          = " End turn ",
+                .title_style    = .{ .fg = .background, .bg = .color_3, .text = .{ .bold = true } },
+                .border_style   = .{ .fg = .color_3 },
+                .body_style     = .{ .bg = .color_0 },
+            },
+            .message_style = .{ .fg = .color_7, .bg = .color_0 },
+            .button_style  = .{ .focused = .{ .fg = .background, .bg = .color_3 }, .unfocused = .{ .fg = .color_7, .bg = .color_0 } },
+        },
+        .turn              = 1,
+        .standing          = .init(.{ .ford = 4, .hill_fort = 6.5, .supply_road = 3 }),
+        .standing_bufs     = undefined,
+        .fronts_title_buf  = undefined,
+        .question_buf      = undefined,
         .palette           = .{
             .popup = .{
                 .width          = .{ .fixed = 40 },
