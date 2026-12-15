@@ -212,7 +212,7 @@ All memory allocated during a render pass lives in a frame-scoped arena that is 
 
 ## Demo
 
-![Zest demo — the Showcase tab's widget gallery in a lazygit-style two-domain layout, the Dashboard tab's gauges, sparkline and process table, and the Log tab's following TextView with scroll-back and soft wrap](docs/img/demo.gif)
+![Zest demo — a quick lap of the Showcase widget gallery, the Dashboard's gauges, sparkline and process table, the Log's following TextView with soft wrap, and the Forms tab's checkboxes, sliders and notes editor with toasts confirming each action, ending with the command palette switching tabs](docs/img/demo.gif)
 
 ---
 
