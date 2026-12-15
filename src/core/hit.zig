@@ -40,6 +40,18 @@ pub const HitArea = struct {
         if (col < 0 or row < 0 or col >= self.width or row >= self.height) return null;
         return .{ .col = @intCast(col), .row = @intCast(row) };
     }
+
+    /// The column inside the area nearest to an absolute screen
+    /// column. A drag that began inside a widget keeps reporting
+    /// positions after the pointer leaves it, and the widget still
+    /// needs a column it can act on: pinning to the nearest edge is
+    /// what makes overshooting the end of a track land on its limit.
+    /// An empty area has no columns, so it answers the first one.
+    pub fn clampColumn(self: HitArea, screen_col: i16) u16 {
+        if (self.width == 0) return 0;
+        const local = @as(i32, screen_col) - self.x;
+        return @intCast(std.math.clamp(local, 0, @as(i32, self.width) - 1));
+    }
 };
 
 // --- tests -------------------------------------------------------------------
@@ -75,6 +87,19 @@ test "HitArea.hit: area starting off-screen hits only its visible part" {
     const p = a.hit(press(0, 0)).?;
     try std.testing.expectEqual(@as(u16, 3), p.col);
     try std.testing.expect(a.hit(press(2, 0)) == null);
+}
+
+test "HitArea.clampColumn: inside columns map through, outside ones pin to the nearest edge" {
+    const a: HitArea = .{ .x = 10, .y = 4, .width = 5, .height = 1 };
+    try std.testing.expectEqual(@as(u16, 2), a.clampColumn(12));
+    try std.testing.expectEqual(@as(u16, 0), a.clampColumn(3));
+    try std.testing.expectEqual(@as(u16, 4), a.clampColumn(40));
+    try std.testing.expectEqual(@as(u16, 0), a.clampColumn(-7));
+}
+
+test "HitArea.clampColumn: an empty area answers the first column" {
+    const a: HitArea = .{};
+    try std.testing.expectEqual(@as(u16, 0), a.clampColumn(9));
 }
 
 test "HitArea.of: captures a window's absolute geometry" {
