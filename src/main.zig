@@ -512,10 +512,22 @@ const State = struct {
     notes:             zest.TextArea(zest.Color, notes_capacity),
     palette:           zest.CommandPalette(zest.Color, palette_entries.len),
     toasts:            zest.Toast(zest.Color, 4),
+    /// What Tab cycles while a modal is open: a single slot, so the
+    /// panes behind the modal keep their focus.
+    modal_focus:       zest.FocusStack,
 };
 
 fn activeFocus(state: *State) *zest.FocusStack {
+    // While a popup, menu or dialog is open, Tab must not move focus
+    // between the panes hidden behind it. A one-slot stack gives Tab
+    // nowhere to go.
+    if (anyModalOpen(state)) return &state.modal_focus;
     return tabs[state.tab.active].activeFocus(state);
+}
+
+fn anyModalOpen(state: *State) bool {
+    return state.palette.isOpen() or state.search_popup.is_open or
+        state.help_popup.is_open;
 }
 
 fn showcaseActiveFocus(state: *State) *zest.FocusStack {
@@ -1819,6 +1831,7 @@ pub fn main(init: std.process.Init) !void {
             .placeholder_style = .{ .fg = .color_8 },
             .style             = .{ .fg = .color_7 },
         },
+        .modal_focus       = zest.FocusStack.init(zest.Focus.init(1)),
         .palette           = .{
             .popup = .{
                 .width          = .{ .fixed = 40 },
