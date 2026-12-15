@@ -384,6 +384,7 @@ zig build bench       # run the latency benchmark (ReleaseFast)
 | 7 — Release | Tabbed multi-view demo (`zig build run`, Showcase + Dashboard tabs), benchmark harness (`bench/`, `zig build bench`), `docs/`, v0.1.3 release tag | ✅ Complete |
 | 8 — Input & Interactivity | `TextInput(C, max_len)` with cursor, placeholder and horizontal scroll; `TextView(C)` with pager keys, soft wrap and follow mode; `RunOpts.mouse`, `HitArea`, `Layout.paneAt` / `focusStateFocusPane` click-to-focus, mouse handling on `List` / `Table` / `Tab` / `TextView` | ✅ Complete |
 | 9 — Forms & Composition | `Checkbox(C)`, `Slider(C)`, multi-line `TextArea(C, max_len)`, `CommandPalette(C, capacity)` built from Popup + TextInput + List, styled ranges via `TextView.drawStyled`, timed `Toast(C, capacity)` notices; demo Forms tab, Ctrl-P palette and toasts | ✅ Complete |
+| 10 — Declared Input & Choice | Comptime `Keymap` that drives dispatch, footer hints and help from one binding table; enum-driven `RadioGroup(C, E)` and `Select(C, E)`; `Button(C)` and a typed `Confirm` dialog; `Tree(C)`; `BarChart(C)` | 🚧 In progress |
 
 ---
 
