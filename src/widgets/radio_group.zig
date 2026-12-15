@@ -23,16 +23,12 @@ const theme_mod = @import("../core/theme.zig");
 const Style = theme_mod.Style;
 const Theme = theme_mod.Theme;
 const ByFocus = theme_mod.ByFocus;
+const choice = @import("choice.zig");
 
 const Orientation = @import("gauge.zig").Orientation;
 
 pub fn RadioGroup(comptime C: type, comptime E: type) type {
-    const info = switch (@typeInfo(E)) {
-        .@"enum" => |e| e,
-        else => @compileError("a radio group's options must be an enum"),
-    };
-    if (!info.is_exhaustive) @compileError("a radio group needs every option named, so the enum must be exhaustive");
-    if (info.fields.len == 0) @compileError("a radio group needs at least one option");
+    comptime choice.check(E, "radio group");
 
     return struct {
         value: E = options[0],
@@ -53,17 +49,14 @@ pub fn RadioGroup(comptime C: type, comptime E: type) type {
 
         const Self = @This();
 
-        pub const options: [info.fields.len]E = std.enums.values(E)[0..info.fields.len].*;
+        pub const options = choice.options(E);
 
         const chosen_mark = "(*)";
         const open_mark = "( )";
 
         /// The text shown for an option.
         pub fn label(option: E) []const u8 {
-            if (comptime @hasDecl(E, "label")) return E.label(option);
-            return switch (option) {
-                inline else => |tag| comptime phrase(@tagName(tag)),
-            };
+            return choice.label(E, option);
         }
 
         /// Moves the choice with the arrow keys that follow the
@@ -74,7 +67,7 @@ pub fn RadioGroup(comptime C: type, comptime E: type) type {
                 .vertical => .{ [_]u21{ vaxis.Key.up, 'k' }, [_]u21{ vaxis.Key.down, 'j' } },
                 .horizontal => .{ [_]u21{ vaxis.Key.left, 'h' }, [_]u21{ vaxis.Key.right, 'l' } },
             };
-            const current = indexOf(self.value);
+            const current = choice.indexOf(E, self.value);
             const next: usize = if (key.matchesAny(&back, .{}))
                 current -| 1
             else if (key.matchesAny(&forward, .{}))
@@ -134,26 +127,7 @@ pub fn RadioGroup(comptime C: type, comptime E: type) type {
             self.value = options[i];
             return changed;
         }
-
-        fn indexOf(option: E) usize {
-            inline for (options, 0..) |candidate, i| {
-                if (candidate == option) return i;
-            }
-            unreachable;
-        }
     };
-}
-
-/// Turns a tag name into a label: underscores become spaces and the
-/// first letter is capitalised.
-fn phrase(comptime tag: []const u8) []const u8 {
-    comptime {
-        var out: [tag.len]u8 = undefined;
-        for (tag, 0..) |c, i| out[i] = if (c == '_') ' ' else c;
-        if (out.len > 0) out[0] = std.ascii.toUpper(out[0]);
-        const final = out;
-        return &final;
-    }
 }
 
 // --- tests -------------------------------------------------------------------

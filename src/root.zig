@@ -60,6 +60,8 @@ pub const Toast               = @import("widgets/toast.zig").Toast;             
 pub const ToastKind           = @import("widgets/toast.zig").Kind;
 pub const Checkbox            = @import("widgets/checkbox.zig").Checkbox;            // generic: Checkbox(C)
 pub const RadioGroup          = @import("widgets/radio_group.zig").RadioGroup;      // generic: RadioGroup(C, E)
+pub const Select              = @import("widgets/select.zig").Select;              // generic: Select(C, E)
+pub const SelectOutcome       = @import("widgets/select.zig").Outcome;
 pub const Slider              = @import("widgets/slider.zig").Slider;                // generic: Slider(C)
 pub const PanelsType = @import("widgets/box.zig").PanelsType;
 pub const Panel = @import("widgets/box.zig").Panel;
@@ -114,6 +116,8 @@ test {
     _ = @import("widgets/toast.zig");
     _ = @import("widgets/checkbox.zig");
     _ = @import("widgets/radio_group.zig");
+    _ = @import("widgets/select.zig");
+    _ = @import("widgets/choice.zig");
     _ = @import("widgets/slider.zig");
     // Tutorial widget — kept in the test block so docs and code
     // stay in sync; intentionally not exported.
