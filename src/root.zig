@@ -65,6 +65,8 @@ pub const SelectOutcome       = @import("widgets/select.zig").Outcome;
 pub const Button              = @import("widgets/button.zig").Button;              // generic: Button(C)
 pub const Confirm             = @import("widgets/confirm.zig").Confirm;            // generic: Confirm(C, Answer)
 pub const ConfirmOutcome      = @import("widgets/confirm.zig").Outcome;            // generic: ConfirmOutcome(Answer)
+pub const Tree                = @import("widgets/tree.zig").Tree;                  // generic: Tree(C, capacity)
+pub const TreeNode            = @import("widgets/tree.zig").Node;
 pub const Slider              = @import("widgets/slider.zig").Slider;                // generic: Slider(C)
 pub const PanelsType = @import("widgets/box.zig").PanelsType;
 pub const Panel = @import("widgets/box.zig").Panel;
@@ -122,6 +124,7 @@ test {
     _ = @import("widgets/select.zig");
     _ = @import("widgets/button.zig");
     _ = @import("widgets/confirm.zig");
+    _ = @import("widgets/tree.zig");
     _ = @import("widgets/choice.zig");
     _ = @import("widgets/slider.zig");
     // Tutorial widget — kept in the test block so docs and code
