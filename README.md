@@ -376,6 +376,7 @@ zig build bench       # run the latency benchmark (ReleaseFast)
 | 6 — Table & Custom Widgets | `Table(C)` with column sizing, alignment, scroll, zebra stripes; `Tab(C)` with active underline and number/arrow navigation; `Popup(C)` with optional title bar and backdrop dim; `core.fillRow` shared row-paint helper; custom widget protocol documented in `docs/custom-widgets.md` with a worked example | ✅ Complete |
 | 7 — Release | Tabbed multi-view demo (`zig build run`, Showcase + Dashboard tabs), benchmark harness (`bench/`, `zig build bench`), `docs/`, v0.1.3 release tag | ✅ Complete |
 | 8 — Input & Interactivity | `TextInput(C, max_len)` with cursor, placeholder and horizontal scroll; `TextView(C)` with pager keys, soft wrap and follow mode; `RunOpts.mouse`, `HitArea`, `Layout.paneAt` / `focusStateFocusPane` click-to-focus, mouse handling on `List` / `Table` / `Tab` / `TextView` | ✅ Complete |
+| 9 — Forms & Composition | `Checkbox(C)`, `Slider(C)`, multi-line `TextArea(C)`, a `CommandPalette(C)` built from Popup + TextInput + List, styled spans in `TextView`, timed `Toast(C)` notices | 🚧 In progress |
 
 ---
 
