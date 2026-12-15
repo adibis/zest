@@ -54,6 +54,19 @@
 //!
 //! `handleMouse` scrolls with the wheel, `wheel_rows` rows per tick,
 //! and releases `follow` on wheel-up the same way the keys do.
+//!
+//! Parts of the text can be styled by passing ranges alongside it,
+//! for a log that colours a player's name or a damage figure. The
+//! ranges refer to byte positions in the text rather than being
+//! interleaved with it, so the text itself stays plain: it can be
+//! searched, copied and counted without stripping markup, and the
+//! row and wrap rules above apply exactly as they do to unstyled
+//! text. A range only changes what it sets; colours it leaves unset
+//! come from the view's own style and decorations add to it, so a
+//! range that only recolours a word keeps the view's bold. Ranges
+//! must be sorted and must not overlap, and should start and end on
+//! character boundaries; text outside every range is drawn in the
+//! view's own style.
 
 const std = @import("std");
 const vaxis = @import("vaxis");
@@ -90,6 +103,13 @@ pub fn TextView(comptime C: type) type {
         view_height: u16 = 0,
 
         const Self = @This();
+
+        /// A styled byte range of the text being drawn.
+        pub const Span = struct {
+            start: usize,
+            len: usize,
+            style: Style(C),
+        };
 
         /// Pager key routing; see the module comment for the keys.
         pub fn handleKey(self: *Self, key: vaxis.Key) void {
@@ -136,6 +156,20 @@ pub fn TextView(comptime C: type) type {
         /// caller (or by a key handler that ran without knowing the
         /// row count) is corrected here.
         pub fn draw(self: *Self, win: vaxis.Window, text: []const u8, theme: Theme(C)) void {
+            self.drawStyled(win, text, &.{}, theme);
+        }
+
+        /// Draws like the plain form, with the given ranges of the
+        /// text styled; see the module comment for how ranges combine
+        /// with the view's own style.
+        pub fn drawStyled(
+            self: *Self,
+            win: vaxis.Window,
+            text: []const u8,
+            spans: []const Span,
+            theme: Theme(C),
+        ) void {
+            if (std.debug.runtime_safety) assertSpansOrdered(spans, text.len);
             self.area = HitArea.of(win);
             if (win.width == 0 or win.height == 0) return;
             self.view_height = win.height;
@@ -148,17 +182,64 @@ pub fn TextView(comptime C: type) type {
             const max_scroll = total -| win.height;
             self.scroll = if (self.follow) max_scroll else @min(self.scroll, max_scroll);
 
-            const cell_style = theme.resolve(self.style);
             var rows = rows_init;
             var skipped: usize = 0;
             while (skipped < self.scroll) : (skipped += 1) _ = rows.next();
 
+            // Rows come out in text order and ranges are sorted, so
+            // the first range that can still matter only ever moves
+            // forward; one pass over the ranges serves the whole draw.
+            var first_span: usize = 0;
             var row: u16 = 0;
             while (row < win.height) : (row += 1) {
                 const line = rows.next() orelse break;
-                _ = win.print(&.{.{ .text = line, .style = cell_style }}, .{
-                    .wrap = .none, .row_offset = row,
-                });
+                // Every row is a slice of the text, so its distance
+                // from the start of the text is its byte position.
+                const line_start = @intFromPtr(line.ptr) - @intFromPtr(text.ptr);
+                const line_end = line_start + line.len;
+                while (first_span < spans.len and
+                    spans[first_span].start + spans[first_span].len <= line_start) first_span += 1;
+
+                var pos = line_start;
+                var col: u16 = 0;
+                var i = first_span;
+                while (pos < line_end) {
+                    var piece_end = line_end;
+                    var piece_style = self.style;
+                    if (i < spans.len and spans[i].start <= pos) {
+                        piece_end = @min(line_end, spans[i].start + spans[i].len);
+                        piece_style = layer(self.style, spans[i].style);
+                    } else if (i < spans.len) {
+                        piece_end = @min(line_end, spans[i].start);
+                    }
+                    const printed = win.print(&.{.{
+                        .text = text[pos..piece_end],
+                        .style = theme.resolve(piece_style),
+                    }}, .{ .wrap = .none, .row_offset = row, .col_offset = col });
+                    col = printed.col;
+                    pos = piece_end;
+                    if (i < spans.len and pos >= spans[i].start + spans[i].len) i += 1;
+                }
+            }
+        }
+
+        fn layer(base: Style(C), over: Style(C)) Style(C) {
+            const Bits = @typeInfo(theme_mod.TextStyle).@"struct".backing_integer.?;
+            const a: Bits = @bitCast(base.text);
+            const b: Bits = @bitCast(over.text);
+            return .{
+                .fg = over.fg orelse base.fg,
+                .bg = over.bg orelse base.bg,
+                .text = @bitCast(a | b),
+            };
+        }
+
+        fn assertSpansOrdered(spans: []const Span, text_len: usize) void {
+            var prev_end: usize = 0;
+            for (spans) |span| {
+                std.debug.assert(span.start >= prev_end);
+                prev_end = span.start + span.len;
+                std.debug.assert(prev_end <= text_len);
             }
         }
     };
@@ -591,4 +672,96 @@ test "TextView.handleMouse: ignores clicks and wheel ticks outside the view" {
     try std.testing.expect(!v.handleMouse(wheel(0, 3, .wheel_down)));
     try std.testing.expect(!v.handleMouse(wheel(0, 0, .left)));
     try std.testing.expectEqual(@as(usize, 0), v.scroll);
+}
+
+test "TextView.drawStyled: ranges colour their bytes, the rest keeps the view's style" {
+    var screen = try vaxis.Screen.init(std.testing.allocator, .{
+        .rows = 1, .cols = 10, .x_pixel = 0, .y_pixel = 0,
+    });
+    defer screen.deinit(std.testing.allocator);
+    var v: TextView(Color) = .{ .style = .{ .fg = .color_7 } };
+    const spans = [_]TextView(Color).Span{
+        .{ .start = 4, .len = 3, .style = .{ .fg = .color_1 } },
+    };
+    v.drawStyled(makeWin(&screen, 10, 1), "Ann hit 4", &spans, catppuccin_mocha);
+    const plain = catppuccin_mocha.colors.get(.color_7);
+    const red = catppuccin_mocha.colors.get(.color_1);
+    try std.testing.expectEqualStrings("h", screen.readCell(4, 0).?.char.grapheme);
+    try std.testing.expectEqual(plain, screen.readCell(3, 0).?.style.fg);
+    try std.testing.expectEqual(red, screen.readCell(4, 0).?.style.fg);
+    try std.testing.expectEqual(red, screen.readCell(6, 0).?.style.fg);
+    try std.testing.expectEqual(plain, screen.readCell(7, 0).?.style.fg);
+    try std.testing.expectEqualStrings("4", screen.readCell(8, 0).?.char.grapheme);
+}
+
+test "TextView.drawStyled: a range keeps the view's decorations and unset colours" {
+    var screen = try vaxis.Screen.init(std.testing.allocator, .{
+        .rows = 1, .cols = 4, .x_pixel = 0, .y_pixel = 0,
+    });
+    defer screen.deinit(std.testing.allocator);
+    var v: TextView(Color) = .{ .style = .{ .bg = .color_0, .text = .{ .bold = true } } };
+    const spans = [_]TextView(Color).Span{
+        .{ .start = 0, .len = 2, .style = .{ .fg = .color_2, .text = .{ .italic = true } } },
+    };
+    v.drawStyled(makeWin(&screen, 4, 1), "abcd", &spans, catppuccin_mocha);
+    const cell = screen.readCell(0, 0).?.style;
+    try std.testing.expectEqual(catppuccin_mocha.colors.get(.color_2), cell.fg);
+    try std.testing.expectEqual(catppuccin_mocha.colors.get(.color_0), cell.bg);
+    try std.testing.expect(cell.bold);
+    try std.testing.expect(cell.italic);
+    try std.testing.expect(!screen.readCell(2, 0).?.style.italic);
+}
+
+test "TextView.drawStyled: a range carries across a line break and a wrap" {
+    var screen = try vaxis.Screen.init(std.testing.allocator, .{
+        .rows = 3, .cols = 3, .x_pixel = 0, .y_pixel = 0,
+    });
+    defer screen.deinit(std.testing.allocator);
+    var v: TextView(Color) = .{ .wrap = true };
+    // "ab" / "cdefg" wraps to rows "ab", "cde", "fg"; the range
+    // covers "b", the newline, "cdef".
+    const spans = [_]TextView(Color).Span{
+        .{ .start = 1, .len = 6, .style = .{ .fg = .color_3 } },
+    };
+    v.drawStyled(makeWin(&screen, 3, 3), "ab\ncdefg", &spans, catppuccin_mocha);
+    const yellow = catppuccin_mocha.colors.get(.color_3);
+    try std.testing.expect(!std.meta.eql(yellow, screen.readCell(0, 0).?.style.fg));
+    try std.testing.expectEqual(yellow, screen.readCell(1, 0).?.style.fg);
+    try std.testing.expectEqual(yellow, screen.readCell(0, 1).?.style.fg);
+    try std.testing.expectEqual(yellow, screen.readCell(2, 1).?.style.fg);
+    try std.testing.expectEqualStrings("f", screen.readCell(0, 2).?.char.grapheme);
+    try std.testing.expectEqual(yellow, screen.readCell(0, 2).?.style.fg);
+    try std.testing.expect(!std.meta.eql(yellow, screen.readCell(1, 2).?.style.fg));
+}
+
+test "TextView.drawStyled: ranges above the scrolled view do not shift later ones" {
+    var screen = try vaxis.Screen.init(std.testing.allocator, .{
+        .rows = 1, .cols = 4, .x_pixel = 0, .y_pixel = 0,
+    });
+    defer screen.deinit(std.testing.allocator);
+    var v: TextView(Color) = .{ .scroll = 2 };
+    const spans = [_]TextView(Color).Span{
+        .{ .start = 0, .len = 1, .style = .{ .fg = .color_1 } },
+        .{ .start = 2, .len = 0, .style = .{ .fg = .color_1 } },
+        .{ .start = 5, .len = 1, .style = .{ .fg = .color_4 } },
+    };
+    v.drawStyled(makeWin(&screen, 4, 1), "a\nb\ncd", &spans, catppuccin_mocha);
+    try std.testing.expectEqualStrings("c", screen.readCell(0, 0).?.char.grapheme);
+    try std.testing.expectEqual(catppuccin_mocha.colors.get(.color_4), screen.readCell(1, 0).?.style.fg);
+    try std.testing.expect(!std.meta.eql(catppuccin_mocha.colors.get(.color_4), screen.readCell(0, 0).?.style.fg));
+}
+
+test "TextView.drawStyled: wide characters advance the column across ranges" {
+    var screen = try vaxis.Screen.init(std.testing.allocator, .{
+        .rows = 1, .cols = 6, .x_pixel = 0, .y_pixel = 0,
+    });
+    defer screen.deinit(std.testing.allocator);
+    var v: TextView(Color) = .{};
+    const text = "日x";
+    const spans = [_]TextView(Color).Span{
+        .{ .start = 3, .len = 1, .style = .{ .fg = .color_5 } },
+    };
+    v.drawStyled(makeWin(&screen, 6, 1), text, &spans, catppuccin_mocha);
+    try std.testing.expectEqualStrings("x", screen.readCell(2, 0).?.char.grapheme);
+    try std.testing.expectEqual(catppuccin_mocha.colors.get(.color_5), screen.readCell(2, 0).?.style.fg);
 }
