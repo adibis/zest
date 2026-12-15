@@ -173,11 +173,15 @@ const style = border.pick(panel.focused);
 
 ### Text Widgets
 
-`TextInput(C, max_len)` is a single-line editor with a cursor, placeholder ghost text and horizontal scroll, backed by a fixed-size buffer on the widget — no allocator. `TextView(C)` is a scrollable read-only view over caller-owned text: pager keys (j/k, PgUp/PgDn, g/G), optional soft wrap that breaks between graphemes, and a `follow` mode that keeps the view pinned to the newest lines of a growing log until the user scrolls back.
+`TextInput(C, max_len)` is a single-line editor with a cursor, placeholder ghost text and horizontal scroll, backed by a fixed-size buffer on the widget — no allocator. `TextView(C)` is a scrollable read-only view over caller-owned text: pager keys (j/k, PgUp/PgDn, g/G), optional soft wrap that breaks between graphemes, and a `follow` mode that keeps the view pinned to the newest lines of a growing log until the user scrolls back. `drawStyled` colours byte ranges of the text without embedding markup in it, so a log can pick out names and figures while staying plain text. `TextArea(C, max_len)` is the multi-line counterpart of `TextInput`: fixed buffer, sideways scroll instead of wrapping, a remembered column across vertical moves, and a `handleKey` that reports whether it used the key so Tab and Esc still reach the app.
+
+### Form & Overlay Widgets
+
+`Checkbox(C)` and `Slider(C)` are the boolean and integer-range controls a settings screen needs; both take keys, clicks and (for the slider) drags, and the slider snaps mouse positions to the same step grid its keys use. `CommandPalette(C, capacity)` composes `Popup`, `TextInput` and `List` into a modal, in-order-letter search over labels the app passes on each call, and reports a pick as an index. `Toast(C, capacity)` stacks short notices in the bottom-right corner and expires them on timestamps the caller supplies, so dropped ticks never keep a notice up longer than promised.
 
 ### Mouse Input
 
-`RunOpts.mouse = true` turns on terminal mouse reporting; clicks, drags, motion and wheel ticks arrive in `update` as `.mouse` events. Because `update` has no window, mouse-aware widgets record a `HitArea` when they draw and hit-test against it: `List`, `Table` and `Tab` select what was clicked, and `List`, `Table` and `TextView` respond to the wheel. At the layout level, `Layout.paneAt` maps a pointer position to a typed pane-id enum and `Layout.focusStateFocusPane` focuses it, so click-to-focus is two calls:
+`RunOpts.mouse = true` turns on terminal mouse reporting; clicks, drags, motion and wheel ticks arrive in `update` as `.mouse` events. Because `update` has no window, mouse-aware widgets record a `HitArea` when they draw and hit-test against it: `List`, `Table` and `Tab` select what was clicked, `Checkbox`, `Slider`, `TextArea`, `CommandPalette` and `Toast` act on clicks, and `List`, `Table`, `TextView`, `TextArea` and `Slider` respond to the wheel. At the layout level, `Layout.paneAt` maps a pointer position to a typed pane-id enum and `Layout.focusStateFocusPane` focuses it, so click-to-focus is two calls:
 
 ```zig
 if (zest.Layout.paneAt(layout, state.area, mouse)) |pane|
@@ -353,8 +357,11 @@ See [`src/main.zig`](src/main.zig) for the complete demo. It runs as
 a tabbed multi-view app: the **Showcase** tab carries the widget
 gallery + tick-driven bottom strip; the **Dashboard** tab carries a
 worked system-stats view (CPU/RAM gauges, network sparkline, process
-table); the **Log** tab carries a growing event log in a `TextView`.
-`h` / `l` (or `←` / `→`) switch tabs, and the mouse works throughout.
+table); the **Log** tab carries a growing event log in a `TextView`
+with coloured timestamps and sources; the **Forms** tab carries
+checkboxes, sliders and a notes `TextArea`. `h` / `l` (or `←` / `→`)
+switch tabs, `Ctrl-P` opens a command palette from anywhere, actions
+confirm with toasts, and the mouse works throughout.
 
 ```bash
 zig build run         # run the tabbed demo
@@ -376,7 +383,7 @@ zig build bench       # run the latency benchmark (ReleaseFast)
 | 6 — Table & Custom Widgets | `Table(C)` with column sizing, alignment, scroll, zebra stripes; `Tab(C)` with active underline and number/arrow navigation; `Popup(C)` with optional title bar and backdrop dim; `core.fillRow` shared row-paint helper; custom widget protocol documented in `docs/custom-widgets.md` with a worked example | ✅ Complete |
 | 7 — Release | Tabbed multi-view demo (`zig build run`, Showcase + Dashboard tabs), benchmark harness (`bench/`, `zig build bench`), `docs/`, v0.1.3 release tag | ✅ Complete |
 | 8 — Input & Interactivity | `TextInput(C, max_len)` with cursor, placeholder and horizontal scroll; `TextView(C)` with pager keys, soft wrap and follow mode; `RunOpts.mouse`, `HitArea`, `Layout.paneAt` / `focusStateFocusPane` click-to-focus, mouse handling on `List` / `Table` / `Tab` / `TextView` | ✅ Complete |
-| 9 — Forms & Composition | `Checkbox(C)`, `Slider(C)`, multi-line `TextArea(C)`, a `CommandPalette(C)` built from Popup + TextInput + List, styled spans in `TextView`, timed `Toast(C)` notices | 🚧 In progress |
+| 9 — Forms & Composition | `Checkbox(C)`, `Slider(C)`, multi-line `TextArea(C, max_len)`, `CommandPalette(C, capacity)` built from Popup + TextInput + List, styled ranges via `TextView.drawStyled`, timed `Toast(C, capacity)` notices; demo Forms tab, Ctrl-P palette and toasts | ✅ Complete |
 
 ---
 
