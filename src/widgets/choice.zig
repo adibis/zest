@@ -7,6 +7,7 @@
 //! word and order its options the same way.
 
 const std = @import("std");
+const vaxis = @import("vaxis");
 
 /// Fails the build unless the enum can serve as an option set: one
 /// that names every value it can hold and holds at least one.
@@ -55,10 +56,11 @@ pub fn label(comptime E: type, option: E) []const u8 {
 /// known while compiling, which derived labels always are.
 pub fn widestLabel(comptime E: type) u16 {
     return comptime blk: {
+        @setEvalBranchQuota(100_000 * count(E));
         var widest: usize = 0;
         for (options(E)) |option| {
             const text = label(E, option);
-            widest = @max(widest, std.unicode.utf8CountCodepoints(text) catch text.len);
+            widest = @max(widest, vaxis.gwidth.gwidth(text, .unicode));
         }
         break :blk @intCast(widest);
     };
@@ -100,4 +102,14 @@ test "choice.options and indexOf follow declaration order, not values" {
 test "choice.widestLabel counts columns of the longest label" {
     const E = enum { a, much_longer };
     try std.testing.expectEqual(@as(u16, 11), widestLabel(E));
+}
+
+test "choice.widestLabel: wide characters take two columns" {
+    const E = enum {
+        a,
+        pub fn label(_: @This()) []const u8 {
+            return "戦い";
+        }
+    };
+    try std.testing.expectEqual(@as(u16, 4), widestLabel(E));
 }
