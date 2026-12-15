@@ -78,6 +78,10 @@ pub fn Table(comptime C: type) type {
         /// every row uses `cell_style`. The selected row always
         /// trumps the alt style.
         alt_cell_style: ?Style(C) = null,
+        /// Blank cells between adjacent columns. Without them a
+        /// right-aligned column runs straight into a left-aligned
+        /// neighbour and the two values read as one word.
+        column_gap:    u16 = 1,
         /// Focused-vs-unfocused selection styling. Reuses the
         /// WidgetTheme(C) List already consumes — apps that share a
         /// widget theme between List and Table get consistent
@@ -163,7 +167,9 @@ pub fn Table(comptime C: type) type {
 
             var widths_buf: [max_columns]u16 = undefined;
             const widths = widths_buf[0..self.columns.len];
-            solveColumnWidths(C, self.columns, win.width, widths);
+            const gaps: u32 = @as(u32, self.column_gap) * @as(u32, @intCast(self.columns.len -| 1));
+            const content_width: u16 = @intCast(@as(u32, win.width) -| gaps);
+            solveColumnWidths(C, self.columns, content_width, widths);
 
             const header_resolved = theme.resolve(self.header_style);
             // Paint the entire header row with the header style first
@@ -174,7 +180,7 @@ pub fn Table(comptime C: type) type {
             var hx: u16 = 0;
             for (self.columns, 0..) |col, i| {
                 renderCell(win, hx, 0, widths[i], col.header, col.alignment, header_resolved);
-                hx += widths[i];
+                hx +|= widths[i] +| self.column_gap;
             }
 
             if (win.height < 2) return;
@@ -230,7 +236,7 @@ pub fn Table(comptime C: type) type {
                     if (i < row.len) {
                         renderCell(win, x, y, widths[i], row[i], col.alignment, row_style);
                     }
-                    x += widths[i];
+                    x +|= widths[i] +| self.column_gap;
                 }
             }
         }
@@ -429,7 +435,7 @@ test "Table.draw: header text appears at each column's left edge by default" {
         .{ .header = "cd", .size = .{ .fixed = 4 } },
         .{ .header = "ef", .size = .{ .fixed = 4 } },
     };
-    var t: Table(Color) = .{ .columns = &cols };
+    var t: Table(Color) = .{ .columns = &cols, .column_gap = 0 };
     t.draw(win, &.{}, false, theme_mod.catppuccin_mocha);
     // Column 0 left-edge: cols 0,1 carry "ab".
     try std.testing.expectEqualStrings("a", screen.readCell(0, 0).?.char.grapheme);
@@ -440,6 +446,45 @@ test "Table.draw: header text appears at each column's left edge by default" {
     // Column 2 left-edge: cols 8,9 carry "ef".
     try std.testing.expectEqualStrings("e", screen.readCell(8, 0).?.char.grapheme);
     try std.testing.expectEqualStrings("f", screen.readCell(9, 0).?.char.grapheme);
+}
+
+test "Table.draw: the default gap keeps a right-aligned column off its neighbour" {
+    var screen = try vaxis.Screen.init(std.testing.allocator, .{
+        .rows = 2, .cols = 9, .x_pixel = 0, .y_pixel = 0,
+    });
+    defer screen.deinit(std.testing.allocator);
+    const win = makeWin(&screen, 9, 2);
+    const cols = [_]Column(Color){
+        .{ .header = "ID",   .size = .{ .fixed = 4 }, .alignment = .right },
+        .{ .header = "NAME", .size = .{ .fixed = 4 } },
+    };
+    var t: Table(Color) = .{ .columns = &cols };
+    const rows = [_][]const []const u8{&.{ "1234", "zest" }};
+    t.draw(win, &rows, false, theme_mod.catppuccin_mocha);
+    try std.testing.expectEqualStrings("4", screen.readCell(3, 1).?.char.grapheme);
+    try std.testing.expectEqualStrings(" ", screen.readCell(4, 1).?.char.grapheme);
+    try std.testing.expectEqualStrings("z", screen.readCell(5, 1).?.char.grapheme);
+}
+
+test "Table.draw: gaps come out of the width a fraction column shares" {
+    var screen = try vaxis.Screen.init(std.testing.allocator, .{
+        .rows = 2, .cols = 10, .x_pixel = 0, .y_pixel = 0,
+    });
+    defer screen.deinit(std.testing.allocator);
+    const win = makeWin(&screen, 10, 2);
+    const cols = [_]Column(Color){
+        .{ .header = "a", .size = .{ .fraction = 1 }, .alignment = .right },
+        .{ .header = "b", .size = .{ .fixed = 3 }, .alignment = .right },
+    };
+    var t: Table(Color) = .{ .columns = &cols, .column_gap = 2 };
+    t.draw(win, &.{}, false, theme_mod.catppuccin_mocha);
+    // 10 cells less a 2-cell gap less the fixed 3 leaves 5 for the
+    // fraction column, so its right-aligned header ends two cells
+    // short of the second column and that column still ends on the
+    // window's last cell.
+    try std.testing.expectEqualStrings("a", screen.readCell(4, 0).?.char.grapheme);
+    try std.testing.expectEqualStrings(" ", screen.readCell(6, 0).?.char.grapheme);
+    try std.testing.expectEqualStrings("b", screen.readCell(9, 0).?.char.grapheme);
 }
 
 test "Table.draw: header alignment .center places text in the middle of its column" {
@@ -544,7 +589,7 @@ test "Table.draw: rows render below the header at their column positions" {
         .{ .header = "B", .size = .{ .fixed = 4 } },
         .{ .header = "C", .size = .{ .fixed = 4 } },
     };
-    var t: Table(Color) = .{ .columns = &cols };
+    var t: Table(Color) = .{ .columns = &cols, .column_gap = 0 };
     const rows = [_][]const []const u8{
         &.{ "aa", "bb", "cc" },
         &.{ "dd", "ee", "ff" },
