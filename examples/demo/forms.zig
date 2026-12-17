@@ -13,7 +13,7 @@ const zest = @import("zest");
 const layout = @import("layout.zig");
 const panes = @import("panes.zig");
 const State = @import("state.zig").State;
-const FormControl = @import("state.zig").FormControl;
+const FormControl = State.Forms.Control;
 const toast = @import("state.zig").toast;
 
 // Shared look for the forms tab's controls: the active control is

@@ -1,5 +1,6 @@
-//! The demo's state: one struct holding every widget and buffer the
-//! tabs use, and the few helpers more than one tab needs.
+//! The demo's state: one struct holding the frame's widgets, with
+//! each tab's own widgets and buffers grouped under the tab's name,
+//! and the few helpers more than one tab needs.
 //!
 //! The whole state is a single value the app owns for its lifetime,
 //! sized at compile time. Text the screen shows is formatted into
@@ -13,13 +14,53 @@ const zest = @import("zest");
 const layout = @import("layout.zig");
 const data = @import("data.zig");
 
-// The options pane's controls, in the order j/k steps through them.
-pub const FormControl = enum { sound, fog, difficulty, turn_timer };
-
-// The orders pane's controls, in the order j/k steps through them.
-pub const OrderControl = enum { stance, weather, end_turn };
-
 pub const State = struct {
+    /// Source of timestamps for toast expiry.
+    io:                std.Io,
+    /// True when NO_COLOR is set in the environment at startup. Drives
+    /// the draw-time theme selection.
+    no_color:          bool,
+    color_scheme:      vaxis.Color.Scheme,
+    /// The demo's clock, counted in ticks; every tab's mock data steps
+    /// from it. The gallery spinners run off it too: driving them from
+    /// the footer spinner's frame would tie them to its 10-frame cycle
+    /// and rotate the 4-frame sets at 2.5 Hz (uncomfortably fast). A
+    /// count divided by 4 gives ~0.6 Hz rotations — comfortable to look
+    /// at — while the footer keeps its full ~1 Hz braille smoothness.
+    tick_counter:      u32,
+    /// Stepped to the next frame on every tick; renders in the footer.
+    spinner:           zest.Spinner(zest.Color),
+    /// Top-level tab strip switching between the demo's views. It
+    /// moves on h/l or ←/→.
+    tab:               zest.Tab(zest.Color),
+    /// Screen region the active tab's content was last drawn into.
+    /// Mouse handlers use it to find the pane under the pointer,
+    /// since an update has no window to ask.
+    content_area:      zest.HitArea,
+    /// Help popup overlaid on top of the active tab when open.
+    /// Toggled with `?`; Esc closes. The popup body renders a
+    /// cheatsheet of every key the demo responds to.
+    help_popup:        zest.Popup(zest.Color),
+    /// Search popup for jumping the sidebar files list to a
+    /// matching entry. Opened with `/`; Enter jumps to the first
+    /// match and closes; Esc closes without changing selection.
+    /// Composes Popup + TextInput — the popup body renders the
+    /// text input on its top inner row.
+    search_popup:      zest.Popup(zest.Color),
+    search_input:      zest.TextInput(zest.Color, 64),
+    palette:           zest.CommandPalette(zest.Color, data.palette_entries.len),
+    toasts:            zest.Toast(zest.Color, 4),
+    /// What Tab cycles while a modal is open: a single slot, so the
+    /// panes behind the modal keep their focus.
+    modal_focus:       zest.FocusStack,
+
+    // Each tab's own state. Its starting values live in the tab's file.
+    showcase:          Showcase,
+    dashboard:         Dashboard,
+    log:               Log,
+    forms:             Forms,
+    campaign:          Campaign,
+
     /// The Showcase tab's own state.
     pub const Showcase = struct {
         focus:             layout.ShowcaseFocus,
@@ -41,61 +82,6 @@ pub const State = struct {
         /// across frames; the demo doesn't currently route keys to it,
         /// so the selection is a static demonstration.
         table:             zest.Table(zest.Color),
-    };
-
-    /// The Campaign tab's own state.
-    pub const Campaign = struct {
-        focus:            layout.CampaignFocus,
-        /// Which control in the orders pane keys act on.
-        control:          OrderControl,
-        forces:           zest.Tree(zest.Color, data.forces_nodes.len),
-        stance:           zest.RadioGroup(zest.Color, data.Stance),
-        weather:          zest.Select(zest.Color, data.Weather),
-        end_turn_button:  zest.Button(zest.Color),
-        end_turn_confirm: zest.Confirm(zest.Color, data.EndTurn),
-        turn:             u16,
-        standing:         std.EnumArray(data.Front, f32),
-        /// Draw-time scratch for each front's readout.
-        standing_bufs:    [@typeInfo(data.Front).@"enum".fields.len][8]u8 = undefined,
-        /// Draw-time scratch for the chart's heading and the dialog's
-        /// question. Separate because screen cells point into the text
-        /// until the frame is rendered, so one buffer cannot serve two
-        /// strings in the same frame.
-        fronts_title_buf: [48]u8 = undefined,
-        question_buf:     [96]u8 = undefined,
-    };
-
-    /// The Forms tab's own state.
-    pub const Forms = struct {
-        focus:             layout.FormsFocus,
-        /// Which control in the options pane keys act on.
-        control:           FormControl,
-        sound:             zest.Checkbox(zest.Color),
-        fog:               zest.Checkbox(zest.Color),
-        difficulty:        zest.Slider(zest.Color),
-        turn_timer:        zest.Slider(zest.Color),
-        /// Draw-time scratch for the two slider readouts.
-        slider_value_bufs: [2][16]u8 = undefined,
-        notes:             zest.TextArea(zest.Color, data.notes_capacity),
-    };
-
-    /// The Log tab's own state.
-    pub const Log = struct {
-        focus:      layout.LogFocus,
-        /// Event log text, as newline-terminated lines up to the length
-        /// below. The tick appends to it; the tab drops the oldest
-        /// lines when it fills, so it stays bounded.
-        buf:        [data.log_capacity]u8 = undefined,
-        len:        usize,
-        /// Whether the view scrolls, wraps and follows new lines.
-        view:       zest.TextView(zest.Color),
-        /// Draw-time scratch for the log status strip. Same lifetime
-        /// rules as the other label buffers.
-        status_buf: [64]u8 = undefined,
-        /// Colour ranges for the log, rebuilt from the text on every
-        /// draw. Rebuilding is cheaper to get right than keeping stored
-        /// ranges in step with lines dropped from the front of the log.
-        spans:      [data.log_span_capacity]zest.TextView(zest.Color).Span = undefined,
     };
 
     /// The Dashboard tab's own state.
@@ -127,49 +113,66 @@ pub const State = struct {
         net_label_buf:      [32]u8 = undefined,
     };
 
-    showcase:          Showcase,
-    color_scheme:      vaxis.Color.Scheme,
-    /// Stepped to the next frame on every tick; renders in the footer.
-    spinner:           zest.Spinner(zest.Color),
-    /// True when NO_COLOR is set in the environment at startup. Drives
-    /// the draw-time theme selection.
-    no_color:          bool,
-    /// Free-running tick count used for the showcase spinners. Driving
-    /// them from the footer spinner's frame would tie them to its
-    /// 10-frame cycle and rotate the 4-frame sets at 2.5 Hz
-    /// (uncomfortably fast). A separate count divided by 4 gives
-    /// ~0.6 Hz rotations — comfortable to look at — while the footer
-    /// keeps its full ~1 Hz braille smoothness.
-    tick_counter:      u32,
-    /// Top-level tab strip switching between the demo's views. It
-    /// moves on h/l or ←/→.
-    tab:               zest.Tab(zest.Color),
-    dashboard:         Dashboard,
-    /// Help popup overlaid on top of the active tab when open.
-    /// Toggled with `?`; Esc closes. The popup body renders a
-    /// cheatsheet of every key the demo responds to.
-    help_popup:        zest.Popup(zest.Color),
-    /// Search popup for jumping the sidebar files list to a
-    /// matching entry. Opened with `/`; Enter jumps to the first
-    /// match and closes; Esc closes without changing selection.
-    /// Composes Popup + TextInput — the popup body renders the
-    /// text input on its top inner row.
-    search_popup:      zest.Popup(zest.Color),
-    search_input:      zest.TextInput(zest.Color, 64),
-    /// Screen region the active tab's content was last drawn into.
-    /// Mouse handlers use it to find the pane under the pointer,
-    /// since an update has no window to ask.
-    content_area:      zest.HitArea,
-    log:               Log,
-    /// Source of timestamps for toast expiry.
-    io:                std.Io,
-    forms:             Forms,
-    campaign:          Campaign,
-    palette:           zest.CommandPalette(zest.Color, data.palette_entries.len),
-    toasts:            zest.Toast(zest.Color, 4),
-    /// What Tab cycles while a modal is open: a single slot, so the
-    /// panes behind the modal keep their focus.
-    modal_focus:       zest.FocusStack,
+    /// The Log tab's own state.
+    pub const Log = struct {
+        focus:      layout.LogFocus,
+        /// Event log text, as newline-terminated lines up to the length
+        /// below. The tick appends to it; the tab drops the oldest
+        /// lines when it fills, so it stays bounded.
+        buf:        [data.log_capacity]u8 = undefined,
+        len:        usize,
+        /// Whether the view scrolls, wraps and follows new lines.
+        view:       zest.TextView(zest.Color),
+        /// Draw-time scratch for the log status strip. Same lifetime
+        /// rules as the other label buffers.
+        status_buf: [64]u8 = undefined,
+        /// Colour ranges for the log, rebuilt from the text on every
+        /// draw. Rebuilding is cheaper to get right than keeping stored
+        /// ranges in step with lines dropped from the front of the log.
+        spans:      [data.log_span_capacity]zest.TextView(zest.Color).Span = undefined,
+    };
+
+    /// The Forms tab's own state.
+    pub const Forms = struct {
+        /// The options pane's controls, in the order j/k steps through them.
+        pub const Control = enum { sound, fog, difficulty, turn_timer };
+
+        focus:             layout.FormsFocus,
+        /// Which control in the options pane keys act on.
+        control:           Control,
+        sound:             zest.Checkbox(zest.Color),
+        fog:               zest.Checkbox(zest.Color),
+        difficulty:        zest.Slider(zest.Color),
+        turn_timer:        zest.Slider(zest.Color),
+        /// Draw-time scratch for the two slider readouts.
+        slider_value_bufs: [2][16]u8 = undefined,
+        notes:             zest.TextArea(zest.Color, data.notes_capacity),
+    };
+
+    /// The Campaign tab's own state.
+    pub const Campaign = struct {
+        /// The orders pane's controls, in the order j/k steps through them.
+        pub const Control = enum { stance, weather, end_turn };
+
+        focus:            layout.CampaignFocus,
+        /// Which control in the orders pane keys act on.
+        control:          Control,
+        forces:           zest.Tree(zest.Color, data.forces_nodes.len),
+        stance:           zest.RadioGroup(zest.Color, data.Stance),
+        weather:          zest.Select(zest.Color, data.Weather),
+        end_turn_button:  zest.Button(zest.Color),
+        end_turn_confirm: zest.Confirm(zest.Color, data.EndTurn),
+        turn:             u16,
+        standing:         std.EnumArray(data.Front, f32),
+        /// Draw-time scratch for each front's readout.
+        standing_bufs:    [@typeInfo(data.Front).@"enum".fields.len][8]u8 = undefined,
+        /// Draw-time scratch for the chart's heading and the dialog's
+        /// question. Separate because screen cells point into the text
+        /// until the frame is rendered, so one buffer cannot serve two
+        /// strings in the same frame.
+        fronts_title_buf: [48]u8 = undefined,
+        question_buf:     [96]u8 = undefined,
+    };
 };
 
 /// Shows a short notice, stamped now so it expires on time.

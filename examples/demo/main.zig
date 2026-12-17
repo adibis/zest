@@ -57,9 +57,7 @@
 const std = @import("std");
 const vaxis = @import("vaxis");
 const zest = @import("zest");
-const layout = @import("layout.zig");
 const data = @import("data.zig");
-const panes = @import("panes.zig");
 const State = @import("state.zig").State;
 const toast = @import("state.zig").toast;
 const showcase = @import("showcase.zig");
@@ -497,17 +495,17 @@ pub fn main(init: std.process.Init) !void {
     const no_color = if (init.environ_map.get("NO_COLOR")) |v| v.len > 0 else false;
 
     var state: State = .{
-        .showcase          = showcase.initial_state,
-        .color_scheme      = .dark,
-        .spinner           = .{ .style = .{ .fg = .color_4 } },
+        .io                = init.io,
         .no_color          = no_color,
+        .color_scheme      = .dark,
         .tick_counter      = 0,
+        .spinner           = .{ .style = .{ .fg = .color_4 } },
         .tab               = .{
             .labels         = &data.tab_labels.values,
             .active_style   = .{ .fg = .color_4, .text = .{ .bold = true } },
             .inactive_style = .{ .fg = .color_8 },
         },
-        .dashboard         = dashboard.initial_state,
+        .content_area      = .{},
         .help_popup        = .{
             // 60% wide, so the active tab stays visible around the
             // edges. Tall enough for every help row plus the border,
@@ -542,12 +540,6 @@ pub fn main(init: std.process.Init) !void {
             .placeholder_style = .{ .fg = .color_8, .bg = .color_0 },
             .style             = .{ .fg = .color_7, .bg = .color_0 },
         },
-        .content_area      = .{},
-        .log               = log.initial_state,
-        .io                = init.io,
-        .forms             = forms.initial_state,
-        .modal_focus       = zest.FocusStack.init(zest.Focus.init(1)),
-        .campaign          = campaign.initial_state,
         .palette           = .{
             .popup = .{
                 .width          = .{ .fixed = 40 },
@@ -571,6 +563,12 @@ pub fn main(init: std.process.Init) !void {
             .warning = .{ .fg = .background, .bg = .color_3 },
             .failure = .{ .fg = .background, .bg = .color_1 },
         }) },
+        .modal_focus       = zest.FocusStack.init(zest.Focus.init(1)),
+        .showcase          = showcase.initial_state,
+        .dashboard         = dashboard.initial_state,
+        .log               = log.initial_state,
+        .forms             = forms.initial_state,
+        .campaign          = campaign.initial_state,
     };
     log.appendLog(&state, "[00:00.0] zest       demo started; new events arrive every half second");
 

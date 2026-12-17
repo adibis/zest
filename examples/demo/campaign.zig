@@ -15,7 +15,7 @@ const layout = @import("layout.zig");
 const data = @import("data.zig");
 const panes = @import("panes.zig");
 const State = @import("state.zig").State;
-const OrderControl = @import("state.zig").OrderControl;
+const OrderControl = State.Campaign.Control;
 const toast = @import("state.zig").toast;
 
 // Keys of the orders pane. A keymap of its own, so its footer hint
