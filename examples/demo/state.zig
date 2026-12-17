@@ -20,6 +20,35 @@ pub const FormControl = enum { sound, fog, difficulty, turn_timer };
 pub const OrderControl = enum { stance, weather, end_turn };
 
 pub const State = struct {
+    /// The Dashboard tab's own state.
+    pub const Dashboard = struct {
+        /// Each tab keeps its own focus, so a tab switch leaves every
+        /// tab's selection where it was.
+        focus:              layout.DashboardFocus,
+        /// The process table, with the same selection and scrolling
+        /// as the files list.
+        table:              zest.Table(zest.Color),
+        /// Per-row cell buffers backing the process table's formatted
+        /// numeric fields (PID, CPU%, MEM%). One buffer per row per
+        /// numeric column, rewritten on every draw.
+        process_row_buf:    [data.processes.len][3][12]u8 = undefined,
+        /// Each row's cells as text, pointing into the buffers above;
+        /// the table draws from these.
+        process_row_slices: [data.processes.len][4][]const u8 = undefined,
+        /// The rows themselves, in the shape the table takes.
+        process_rows:       [data.processes.len][]const []const u8 = undefined,
+        /// Mock CPU and RAM fractions, walked by the tick.
+        cpu_fraction:       f32,
+        ram_fraction:       f32,
+        /// Mock network throughput history (right-edge anchored), shifted
+        /// one sample per tick.
+        net_history:        [80]f32,
+        /// Draw-time scratch for the gauge and sparkline labels.
+        cpu_label_buf:      [16]u8 = undefined,
+        ram_label_buf:      [16]u8 = undefined,
+        net_label_buf:      [32]u8 = undefined,
+    };
+
     focus:             layout.ShowcaseFocus,
     files_list:        zest.DefaultList,
     color_scheme:      vaxis.Color.Scheme,
@@ -60,34 +89,7 @@ pub const State = struct {
     /// Top-level tab strip switching between the demo's views. It
     /// moves on h/l or ←/→.
     tab:               zest.Tab(zest.Color),
-    /// Focus state for the dashboard tab — separate from the
-    /// showcase tab's focus so each tab keeps its own selection /
-    /// active-domain across switches.
-    dashboard_focus:   layout.DashboardFocus,
-    /// Process table for the dashboard tab. Same selection +
-    /// scroll model as the sidebar list; j/k routes here when the
-    /// dashboard tab is active.
-    dashboard_table:   zest.Table(zest.Color),
-    /// Per-row cell buffers backing the process table's formatted
-    /// numeric fields (PID, CPU%, MEM%). One buffer per row per
-    /// numeric column, rewritten on every draw.
-    process_row_buf:    [data.processes.len][3][12]u8,
-    /// Each row's cells as text, pointing into the buffers above;
-    /// the table draws from these.
-    process_row_slices: [data.processes.len][4][]const u8,
-    /// The rows themselves, in the shape the table takes.
-    process_rows:       [data.processes.len][]const []const u8,
-    /// Mock CPU and RAM fractions, walked by the tick.
-    cpu_fraction:      f32,
-    ram_fraction:      f32,
-    /// Mock network throughput history (right-edge anchored), shifted
-    /// one sample per tick.
-    net_history:       [80]f32,
-    /// Per-frame scratch buffers for the dashboard's gauge / sparkline
-    /// labels. Same draw-time-write lifetime as the showcase buffers.
-    cpu_label_buf:     [16]u8,
-    ram_label_buf:     [16]u8,
-    net_label_buf:     [32]u8,
+    dashboard:         Dashboard,
     /// Help popup overlaid on top of the active tab when open.
     /// Toggled with `?`; Esc closes. The popup body renders a
     /// cheatsheet of every key the demo responds to.

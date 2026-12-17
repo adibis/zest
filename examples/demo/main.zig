@@ -518,17 +518,7 @@ pub fn main(init: std.process.Init) !void {
             .active_style   = .{ .fg = .color_4, .text = .{ .bold = true } },
             .inactive_style = .{ .fg = .color_8 },
         },
-        .dashboard_focus   = zest.Layout.focusStateInit(layout.dashboard_layout),
-        .dashboard_table    = panes.mochaTableChrome(&dashboard.process_columns),
-        .process_row_buf    = undefined,
-        .process_row_slices = undefined,
-        .process_rows       = undefined,
-        .cpu_fraction      = 0.0,
-        .ram_fraction      = 0.0,
-        .net_history       = .{0.0} ** 80,
-        .cpu_label_buf     = undefined,
-        .ram_label_buf     = undefined,
-        .net_label_buf     = undefined,
+        .dashboard         = dashboard.initial_state,
         .help_popup        = .{
             // 60% wide, so the active tab stays visible around the
             // edges. Tall enough for every help row plus the border,
