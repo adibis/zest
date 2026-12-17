@@ -361,7 +361,7 @@ fn draw(state: *State, win: vaxis.Window) void {
 try app.run(&state, activeFocus, update, draw, .{});
 ```
 
-See [`src/main.zig`](src/main.zig) for the complete demo. It runs as
+See [`examples/demo/main.zig`](examples/demo/main.zig) for the complete demo. It runs as
 a tabbed multi-view app: the **Showcase** tab carries the widget
 gallery + tick-driven bottom strip; the **Dashboard** tab carries a
 worked system-stats view (CPU/RAM gauges, network sparkline, process
