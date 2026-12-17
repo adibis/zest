@@ -275,7 +275,14 @@ pub fn Form(comptime C: type, comptime T: type) type {
         ) void {
             switch (spec.kind) {
                 .toggle => unreachable,
-                .radio, .select => control.draw(win, focused, theme),
+                .radio => control.draw(win, focused, theme),
+                // As wide as its longest option and no wider, so the
+                // field and the menu under it do not stretch across a
+                // wide pane.
+                .select => {
+                    const width = @TypeOf(control.*).natural_width;
+                    control.draw(win.child(.{ .width = @min(win.width, width) }), focused, theme);
+                },
                 .slider => {
                     const text = std.fmt.bufPrint(&self.readout_bufs[i], "{d}{s}", .{
                         control.value, spec.suffix,
@@ -646,6 +653,14 @@ test "Form.draw: one row per field, labels in a column, readout at the end" {
     const timer = rowText(&screen, &buf, 3);
     try std.testing.expect(std.mem.startsWith(u8, timer, "Timer       ━"));
     try std.testing.expect(std.mem.endsWith(u8, timer, " 45 s"));
+}
+
+test "Form.draw: a dropdown is as wide as its longest option" {
+    var screen = try vaxis.Screen.init(std.testing.allocator, .{ .rows = 4, .cols = 60, .x_pixel = 0, .y_pixel = 0 });
+    defer screen.deinit(std.testing.allocator);
+    var f: SettingsForm = .{ .value = .{} };
+    f.draw(makeWin(&screen, 60, 4), true, catppuccin_mocha);
+    try std.testing.expectEqual(Select(Color, Weather).natural_width, f.controls.weather.field_area.width);
 }
 
 test "Form.draw: a short window scrolls to keep the focused row in view" {
