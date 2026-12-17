@@ -399,6 +399,12 @@ zig build bench       # run the latency benchmark (ReleaseFast)
 | 8 — Input & Interactivity | `TextInput(C, max_len)` with cursor, placeholder and horizontal scroll; `TextView(C)` with pager keys, soft wrap and follow mode; `RunOpts.mouse`, `HitArea`, `Layout.paneAt` / `focusStateFocusPane` click-to-focus, mouse handling on `List` / `Table` / `Tab` / `TextView` | ✅ Complete |
 | 9 — Forms & Composition | `Checkbox(C)`, `Slider(C)`, multi-line `TextArea(C, max_len)`, `CommandPalette(C, capacity)` built from Popup + TextInput + List, styled ranges via `TextView.drawStyled`, timed `Toast(C, capacity)` notices; demo Forms tab, Ctrl-P palette and toasts | ✅ Complete |
 | 10 — Declared Input & Choice | Comptime `Keymap` that drives dispatch, footer hints and help from one binding table; enum-driven `RadioGroup(C, E)` and `Select(C, E)`; `Button(C)` and a typed `Confirm(C, Answer)` dialog; `Tree(C, capacity)`; `BarChart(C)`; `Table` column gaps; demo Campaign tab; v0.2.0 release tag | ✅ Complete |
+| 11 — Forms & Menus | **11a** `Form(C, T)`: a settings form built from a struct's fields, each field's type choosing its control (bool → checkbox, enum → radio group or dropdown, bounded number → slider). **11b** `ContextMenu(C, E)` and `Tooltip(C)`. **11c** a screen stack for menu, game and dialog screens. Already in: an app can hand Tab to an open dialog | 🚧 In progress |
+| 12 — Headless Core | **12a** `App` split into a step function (event in, update, draw, bytes out) with the terminal loop as a thin driver on top, lifting the one-`run`-per-process limit. **12b** a test harness that drives an app without a terminal: keys, resizes, ticks, and assertions on the screen text | Planned |
+| 13 — Charts & Canvas | **13a** line chart. **13b** heatmap. **13c** Braille canvas for free-form drawing | Planned |
+| 14 — Terminal Features | **14a** clipboard over OSC 52. **14b** bracketed paste into the text widgets. **14c** images (kitty, iTerm2, sixel). **14d** opt-in kitty keyboard protocol and Ctrl-Z suspend | Planned |
+| 15 — Browser | **15a** a WebAssembly driver over the step function, rendering to xterm.js in a page. **15b** the demo playable in a browser | Planned |
+| 16 — Content Views | **16a** Markdown view. **16b** code view with highlighting. **16c** diff view. **16d** file picker and breadcrumbs | Planned |
 
 ---
 
