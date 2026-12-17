@@ -69,6 +69,10 @@ pub const Tree                = @import("widgets/tree.zig").Tree;               
 pub const TreeNode            = @import("widgets/tree.zig").Node;
 pub const BarChart            = @import("widgets/bar_chart.zig").BarChart;         // generic: BarChart(C)
 pub const Slider              = @import("widgets/slider.zig").Slider;                // generic: Slider(C)
+pub const Form                = @import("widgets/form.zig").Form;                    // generic: Form(C, T)
+pub const FormOutcome         = @import("widgets/form.zig").Outcome;                 // generic: FormOutcome(Field)
+pub const FormStyle           = @import("widgets/form.zig").FormStyle;               // generic: FormStyle(C)
+pub const FormEnumControl     = @import("widgets/form.zig").EnumControl;
 pub const PanelsType = @import("widgets/box.zig").PanelsType;
 pub const Panel = @import("widgets/box.zig").Panel;
 pub const Focus           = @import("core/focus.zig").Focus;
@@ -129,6 +133,7 @@ test {
     _ = @import("widgets/bar_chart.zig");
     _ = @import("widgets/choice.zig");
     _ = @import("widgets/slider.zig");
+    _ = @import("widgets/form.zig");
     // Tutorial widget — kept in the test block so docs and code
     // stay in sync; intentionally not exported.
     _ = @import("widgets/example_toggle.zig");

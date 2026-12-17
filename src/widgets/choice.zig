@@ -66,7 +66,9 @@ pub fn widestLabel(comptime E: type) u16 {
     };
 }
 
-fn phrase(comptime tag: []const u8) []const u8 {
+/// A tag or field name as words: underscores become spaces and the
+/// first letter a capital.
+pub fn phrase(comptime tag: []const u8) []const u8 {
     comptime {
         var out: [tag.len]u8 = undefined;
         for (tag, 0..) |c, i| out[i] = if (c == '_') ' ' else c;
