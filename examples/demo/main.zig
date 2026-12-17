@@ -16,6 +16,16 @@
 //! Ctrl-P opens a command palette over any tab, and actions confirm
 //! themselves with toasts in the bottom-right corner.
 //!
+//! The demo is split by concern, so each question has one file:
+//!   layout.zig    how each tab divides the screen; start here
+//!   data.zig      the mock data and the fixed sets the widgets offer
+//!   state.zig     the one state value every tab reads and writes
+//!   panes.zig     the pane styling and click-to-focus all tabs share
+//!   showcase.zig, dashboard.zig, log.zig, forms.zig, campaign.zig
+//!                 each tab's drawing and its key and mouse handling
+//! This file holds the frame around the tabs, the keys and popups
+//! that work on every tab, and the routing to the active one.
+//!
 //! The sidebar uses the built-in Catppuccin palette (Mocha/Latte selected at
 //! runtime from the terminal's reported color scheme); apps that set
 //! `NO_COLOR` get a no-colour theme regardless. The bottom strip is a worked
