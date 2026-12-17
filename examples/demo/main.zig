@@ -50,6 +50,7 @@ const zest = @import("zest");
 const layout = @import("layout.zig");
 const data = @import("data.zig");
 const panes = @import("panes.zig");
+const forms = @import("forms.zig");
 const log = @import("log.zig");
 const dashboard = @import("dashboard.zig");
 const showcase = @import("showcase.zig");
@@ -111,11 +112,11 @@ const tabs = std.EnumArray(data.Tab, TabSpec).init(.{
         .mouse       = log.mouseLogTab,
     },
     .forms = .{
-        .activeFocus = formsActiveFocus,
-        .draw        = drawFormsTab,
-        .update      = updateFormsTab,
-        .mouse       = mouseFormsTab,
-        .claim       = claimFormsKey,
+        .activeFocus = forms.formsActiveFocus,
+        .draw        = forms.drawFormsTab,
+        .update      = forms.updateFormsTab,
+        .mouse       = forms.mouseFormsTab,
+        .claim       = forms.claimFormsKey,
     },
     .campaign = .{
         .activeFocus = campaignActiveFocus,
@@ -168,10 +169,6 @@ fn anyModalOpen(state: *State) bool {
         state.help_popup.is_open or campaignModalOpen(state);
 }
 
-fn formsActiveFocus(state: *State) *zest.FocusStack {
-    return zest.Layout.focusStateActiveFocus(layout.forms_layout, &state.forms_focus);
-}
-
 fn campaignActiveFocus(state: *State) *zest.FocusStack {
     return zest.Layout.focusStateActiveFocus(layout.campaign_layout, &state.campaign_focus);
 }
@@ -219,18 +216,6 @@ fn asciiIndexOfIgnoreCase(haystack: []const u8, needle: []const u8) ?usize {
 // --- Widget instances --------------------------------------------------------
 
 const title_bar = zest.TitleBar(zest.Color){};
-
-// Shared look for the forms tab's controls: the active control is
-// blue and bold, the rest recede to grey, labels stay readable.
-const form_checkbox_chrome = zest.Checkbox(zest.Color){
-    .box_style   = .{ .focused = .{ .fg = .color_4, .text = .{ .bold = true } }, .unfocused = .{ .fg = .color_8 } },
-    .label_style = .{ .fg = .color_7 },
-};
-const form_slider_chrome = zest.Slider(zest.Color){
-    .filled_style = .{ .fg = .color_4 },
-    .empty_style  = .{ .fg = .color_8 },
-    .knob_style   = .{ .focused = .{ .fg = .color_4, .text = .{ .bold = true } }, .unfocused = .{ .fg = .color_7 } },
-};
 
 // --- Draw --------------------------------------------------------------------
 
@@ -428,64 +413,6 @@ fn drawCampaignOverlays(state: *State, win: vaxis.Window, theme: zest.DefaultThe
     state.end_turn_confirm.draw(win, question, theme);
 }
 
-fn drawFormsTab(state: *State, content_win: vaxis.Window, theme: zest.DefaultTheme) void {
-    if (content_win.width == 0 or content_win.height == 0) return;
-
-    const p = zest.Layout.panelsFromState(layout.forms_layout, content_win,
-        .{ .x = 0, .y = 0, .width = content_win.width, .height = content_win.height },
-        &state.forms_focus);
-
-    const options = p.options.win.child(.{
-        .border = .{ .where = .all, .style = theme.resolve(panes.border_styles.pick(p.options.focused)) },
-    });
-    drawFormOptions(state, options, p.options.focused, theme);
-
-    const notes = p.notes.win.child(.{
-        .border = .{ .where = .all, .style = theme.resolve(panes.border_styles.pick(p.notes.focused)) },
-    });
-    state.notes.draw(notes, p.notes.focused, theme);
-
-    const hint = if (p.notes.focused)
-        " typing edits the notes  ·  Esc: back to options  ·  Ctrl-S: save"
-    else
-        " j/k: choose  ·  space: toggle  ·  ←/→: adjust  ·  Tab: notes  ·  Ctrl-P: commands";
-    zest.Text.draw(p.forms_status.win, hint, zest.DefaultStyle{ .fg = .color_8 }, theme, .{});
-}
-
-fn drawFormOptions(state: *State, win: vaxis.Window, focused: bool, theme: zest.DefaultTheme) void {
-    if (win.height < 5) return;
-    const active = state.form_control;
-    state.sound.draw(panes.formRow(win, 0), "Sound effects", focused and active == .sound, theme);
-    state.fog.draw(panes.formRow(win, 1), "Fog of war", focused and active == .fog, theme);
-
-    const difficulty = std.fmt.bufPrint(&state.slider_value_bufs[0], "{d} of 5", .{state.difficulty.value}) catch "";
-    drawFormSlider(&state.difficulty, panes.formRow(win, 3), "Difficulty", difficulty, focused and active == .difficulty, theme);
-
-    const timer = if (state.turn_timer.value == 0)
-        "off"
-    else
-        std.fmt.bufPrint(&state.slider_value_bufs[1], "{d} s", .{state.turn_timer.value}) catch "";
-    drawFormSlider(&state.turn_timer, panes.formRow(win, 4), "Turn timer", timer, focused and active == .turn_timer, theme);
-}
-
-/// A slider between a fixed-width label and its readout, so the
-/// tracks of stacked sliders line up.
-fn drawFormSlider(
-    slider: *zest.Slider(zest.Color),
-    row: vaxis.Window,
-    label: []const u8,
-    readout: []const u8,
-    focused: bool,
-    theme: zest.DefaultTheme,
-) void {
-    const label_w: u16 = 14;
-    const readout_w: u16 = 8;
-    if (row.width <= label_w + readout_w) return;
-    zest.Text.draw(row.child(.{ .width = label_w }), label, zest.DefaultStyle{ .fg = .color_7 }, theme, .{});
-    slider.draw(row.child(.{ .x_off = label_w, .width = row.width - label_w - readout_w }), focused, theme);
-    zest.Text.draw(row.child(.{ .x_off = row.width - readout_w + 1 }), readout, zest.DefaultStyle{ .fg = .color_7 }, theme, .{});
-}
-
 fn update(state: *State, event: zest.Event, alloc: std.mem.Allocator) zest.UpdateResult {
     _ = alloc;
     switch (event) {
@@ -661,100 +588,6 @@ fn runPaletteAction(state: *State, action: data.PaletteAction) zest.UpdateResult
         .help => state.help_popup.open(),
         .quit => return .quit,
     }
-    return .redraw;
-}
-
-/// Keys the forms tab takes before the global shortcuts: everything
-/// the notes editor uses while it has focus, and the arrow and h/l
-/// keys while a slider is the active control.
-fn claimFormsKey(state: *State, key: vaxis.Key) ?zest.UpdateResult {
-    if (state.forms_focus.form.is(.notes)) {
-        if (key.matches(vaxis.Key.escape, .{})) {
-            state.forms_focus.form.set(.options);
-            return .redraw;
-        }
-        if (key.matches('s', .{ .ctrl = true })) {
-            var buf: [48]u8 = undefined;
-            const text = std.fmt.bufPrint(&buf, "Notes saved, {d} bytes", .{state.notes.value().len}) catch "Notes saved";
-            toast(state, .success, text);
-            return .redraw;
-        }
-        return if (state.notes.handleKey(key)) .redraw else null;
-    }
-    const slider = activeFormSlider(state) orelse return null;
-    const is_adjust = key.matches(vaxis.Key.left, .{}) or key.matches(vaxis.Key.right, .{}) or
-        key.matches('h', .{}) or key.matches('l', .{});
-    if (!is_adjust) return null;
-    // Claimed even when the value is already at its limit: letting
-    // the key through would switch tabs under the user's hand.
-    _ = slider.handleKey(key);
-    return .redraw;
-}
-
-fn activeFormSlider(state: *State) ?*zest.Slider(zest.Color) {
-    return switch (state.form_control) {
-        .difficulty => &state.difficulty,
-        .turn_timer => &state.turn_timer,
-        .sound, .fog => null,
-    };
-}
-
-fn updateFormsTab(state: *State, key: vaxis.Key) zest.UpdateResult {
-    if (!state.forms_focus.form.is(.options)) return .idle;
-    const last: usize = @typeInfo(FormControl).@"enum".fields.len - 1;
-    const index: usize = @intFromEnum(state.form_control);
-    if (key.matches('j', .{}) or key.matches(vaxis.Key.down, .{})) {
-        state.form_control = @enumFromInt(@min(index + 1, last));
-        return .redraw;
-    }
-    if (key.matches('k', .{}) or key.matches(vaxis.Key.up, .{})) {
-        state.form_control = @enumFromInt(index -| 1);
-        return .redraw;
-    }
-    if (key.matches(vaxis.Key.home, .{}) or key.matches(vaxis.Key.end, .{})) {
-        if (activeFormSlider(state)) |slider| _ = slider.handleKey(key);
-        return .redraw;
-    }
-    switch (state.form_control) {
-        .sound => if (state.sound.handleKey(key)) announceCheckbox(state, .sound),
-        .fog => if (state.fog.handleKey(key)) announceCheckbox(state, .fog),
-        .difficulty, .turn_timer => return .idle,
-    }
-    return .redraw;
-}
-
-fn announceCheckbox(state: *State, control: FormControl) void {
-    const text = switch (control) {
-        .sound => if (state.sound.checked) "Sound on" else "Sound off",
-        .fog => if (state.fog.checked) "Fog of war on" else "Fog of war off",
-        .difficulty, .turn_timer => return,
-    };
-    toast(state, .info, text);
-}
-
-fn mouseFormsTab(state: *State, mouse: vaxis.Mouse) zest.UpdateResult {
-    // Sliders go first: one being dragged owns the pointer even
-    // after it leaves the track.
-    if (state.difficulty.handleMouse(mouse)) return selectFormControl(state, .difficulty);
-    if (state.turn_timer.handleMouse(mouse)) return selectFormControl(state, .turn_timer);
-    const focused = panes.focusClickedPane(layout.forms_layout, &state.forms_focus, state.content_area, mouse);
-    if (state.sound.handleMouse(mouse)) {
-        announceCheckbox(state, .sound);
-        return selectFormControl(state, .sound);
-    }
-    if (state.fog.handleMouse(mouse)) {
-        announceCheckbox(state, .fog);
-        return selectFormControl(state, .fog);
-    }
-    const edited = state.notes.handleMouse(mouse);
-    return if (focused or edited) .redraw else .idle;
-}
-
-/// Makes the clicked control the active one, so keys that follow act
-/// on what the user just touched.
-fn selectFormControl(state: *State, control: FormControl) zest.UpdateResult {
-    state.forms_focus.form.set(.options);
-    state.form_control = control;
     return .redraw;
 }
 
@@ -979,17 +812,17 @@ pub fn main(init: std.process.Init) !void {
         .io                = init.io,
         .forms_focus       = zest.Layout.focusStateInit(layout.forms_layout),
         .form_control      = .sound,
-        .sound             = form_checkbox_chrome,
-        .fog               = form_checkbox_chrome,
+        .sound             = forms.form_checkbox_chrome,
+        .fog               = forms.form_checkbox_chrome,
         .difficulty        = blk: {
-            var sl = form_slider_chrome;
+            var sl = forms.form_slider_chrome;
             sl.min = 1;
             sl.max = 5;
             sl.value = 3;
             break :blk sl;
         },
         .turn_timer        = blk: {
-            var sl = form_slider_chrome;
+            var sl = forms.form_slider_chrome;
             sl.min = 0;
             sl.max = 120;
             sl.step = 15;
