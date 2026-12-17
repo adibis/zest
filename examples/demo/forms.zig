@@ -1,55 +1,45 @@
-//! The Forms tab: checkboxes and sliders for game options above a
-//! multi-line notes editor.
+//! The Forms tab: a settings form built from the game options struct,
+//! above a multi-line notes editor.
 //!
-//! The options pane keeps its own cursor over its controls, so j/k
-//! choose a control and the keys that follow act on it. The editor
-//! takes keys ahead of the global shortcuts while it has focus, or
-//! typing a letter such as "h" or "q" into it would switch tabs or
-//! quit.
+//! The form keeps its own cursor over its rows, so j/k choose a row
+//! and the keys that follow act on its control. Both panes take keys
+//! ahead of the global shortcuts while they have focus: the editor so
+//! that typing a letter such as "h" or "q" does not switch tabs or
+//! quit, and the form so that ←/→ and h/l adjust a slider or a choice
+//! instead.
 
 const std = @import("std");
 const vaxis = @import("vaxis");
 const zest = @import("zest");
 const layout = @import("layout.zig");
+const data = @import("data.zig");
 const panes = @import("panes.zig");
 const State = @import("state.zig").State;
-const FormControl = State.Forms.Control;
 const toast = @import("state.zig").toast;
 
-// Shared look for the forms tab's controls: the active control is
-// blue and bold, the rest recede to grey, labels stay readable.
-const form_checkbox_chrome = zest.Checkbox(zest.Color){
-    .box_style   = .{ .focused = .{ .fg = .color_4, .text = .{ .bold = true } }, .unfocused = .{ .fg = .color_8 } },
-    .label_style = .{ .fg = .color_7 },
-};
-const form_slider_chrome = zest.Slider(zest.Color){
-    .filled_style = .{ .fg = .color_4 },
-    .empty_style  = .{ .fg = .color_8 },
-    .knob_style   = .{ .focused = .{ .fg = .color_4, .text = .{ .bold = true } }, .unfocused = .{ .fg = .color_7 } },
-};
+const OptionsForm = zest.Form(zest.Color, data.GameOptions);
 
 /// The tab's state at startup.
 pub const initial_state: State.Forms = .{
-    .focus      = zest.Layout.focusStateInit(layout.forms_layout),
-    .control    = .sound,
-    .sound      = form_checkbox_chrome,
-    .fog        = form_checkbox_chrome,
-    .difficulty = blk: {
-        var sl = form_slider_chrome;
-        sl.min = 1;
-        sl.max = 5;
-        sl.value = 3;
-        break :blk sl;
+    .focus   = zest.Layout.focusStateInit(layout.forms_layout),
+    .options = .{
+        .value = .{},
+        // The row being edited is blue and bold, the rest recede to
+        // grey, labels stay readable.
+        .style = .{
+            .label         = .{ .fg = .color_7 },
+            .readout       = .{ .fg = .color_7 },
+            .mark          = .{ .focused = .{ .fg = .color_4, .text = .{ .bold = true } }, .unfocused = .{ .fg = .color_8 } },
+            .chosen_option = .{ .fg = .color_4, .text = .{ .bold = true } },
+            .filled_track  = .{ .fg = .color_4 },
+            .empty_track   = .{ .fg = .color_8 },
+            .dropdown      = .{ .focused = .{ .fg = .background, .bg = .color_4 }, .unfocused = .{ .fg = .color_7, .bg = .color_0 } },
+            .menu          = .{ .fg = .color_7, .bg = .color_0 },
+            .highlight     = .{ .fg = .background, .bg = .color_4 },
+            .menu_border   = .{ .fg = .color_4 },
+        },
     },
-    .turn_timer = blk: {
-        var sl = form_slider_chrome;
-        sl.min = 0;
-        sl.max = 120;
-        sl.step = 15;
-        sl.value = 45;
-        break :blk sl;
-    },
-    .notes      = .{
+    .notes   = .{
         .placeholder       = "Battle notes. Esc leaves the editor, Ctrl-S saves.",
         .placeholder_style = .{ .fg = .color_8 },
         .style             = .{ .fg = .color_7 },
@@ -70,7 +60,7 @@ pub fn drawFormsTab(state: *State, content_win: vaxis.Window, theme: zest.Defaul
     const options = p.options.win.child(.{
         .border = .{ .where = .all, .style = theme.resolve(panes.border_styles.pick(p.options.focused)) },
     });
-    drawFormOptions(state, options, p.options.focused, theme);
+    state.forms.options.draw(options.child(.{ .x_off = 1, .width = options.width -| 2 }), p.options.focused, theme);
 
     const notes = p.notes.win.child(.{
         .border = .{ .where = .all, .style = theme.resolve(panes.border_styles.pick(p.notes.focused)) },
@@ -80,47 +70,22 @@ pub fn drawFormsTab(state: *State, content_win: vaxis.Window, theme: zest.Defaul
     const hint = if (p.notes.focused)
         " typing edits the notes  ·  Esc: back to options  ·  Ctrl-S: save"
     else
-        " j/k: choose  ·  space: toggle  ·  ←/→: adjust  ·  Tab: notes  ·  Ctrl-P: commands";
+        " j/k: choose  ·  space: toggle / open  ·  ←/→: adjust  ·  Tab: notes  ·  Ctrl-P: commands";
     zest.Text.draw(p.forms_status.win, hint, zest.DefaultStyle{ .fg = .color_8 }, theme, .{});
 }
 
-fn drawFormOptions(state: *State, win: vaxis.Window, focused: bool, theme: zest.DefaultTheme) void {
-    if (win.height < 5) return;
-    const active = state.forms.control;
-    state.forms.sound.draw(panes.formRow(win, 0), "Sound effects", focused and active == .sound, theme);
-    state.forms.fog.draw(panes.formRow(win, 1), "Fog of war", focused and active == .fog, theme);
-
-    const difficulty = std.fmt.bufPrint(&state.forms.slider_value_bufs[0], "{d} of 5", .{state.forms.difficulty.value}) catch "";
-    drawFormSlider(&state.forms.difficulty, panes.formRow(win, 3), "Difficulty", difficulty, focused and active == .difficulty, theme);
-
-    const timer = if (state.forms.turn_timer.value == 0)
-        "off"
-    else
-        std.fmt.bufPrint(&state.forms.slider_value_bufs[1], "{d} s", .{state.forms.turn_timer.value}) catch "";
-    drawFormSlider(&state.forms.turn_timer, panes.formRow(win, 4), "Turn timer", timer, focused and active == .turn_timer, theme);
+/// The open map-size menu, drawn over everything else.
+pub fn drawFormsOverlays(state: *State, win: vaxis.Window, theme: zest.DefaultTheme) void {
+    state.forms.options.drawMenu(win, theme);
 }
 
-/// A slider between a fixed-width label and its readout, so the
-/// tracks of stacked sliders line up.
-fn drawFormSlider(
-    slider: *zest.Slider(zest.Color),
-    row: vaxis.Window,
-    label: []const u8,
-    readout: []const u8,
-    focused: bool,
-    theme: zest.DefaultTheme,
-) void {
-    const label_w: u16 = 14;
-    const readout_w: u16 = 8;
-    if (row.width <= label_w + readout_w) return;
-    zest.Text.draw(row.child(.{ .width = label_w }), label, zest.DefaultStyle{ .fg = .color_7 }, theme, .{});
-    slider.draw(row.child(.{ .x_off = label_w, .width = row.width - label_w - readout_w }), focused, theme);
-    zest.Text.draw(row.child(.{ .x_off = row.width - readout_w + 1 }), readout, zest.DefaultStyle{ .fg = .color_7 }, theme, .{});
+pub fn formsModalOpen(state: *State) bool {
+    return state.forms.options.menuOpen();
 }
 
 /// Keys the forms tab takes before the global shortcuts: everything
-/// the notes editor uses while it has focus, and the arrow and h/l
-/// keys while a slider is the active control.
+/// the notes editor uses while it has focus, and everything the form
+/// uses while it has.
 pub fn claimFormsKey(state: *State, key: vaxis.Key) ?zest.UpdateResult {
     if (state.forms.focus.form.is(.notes)) {
         if (key.matches(vaxis.Key.escape, .{})) {
@@ -135,79 +100,64 @@ pub fn claimFormsKey(state: *State, key: vaxis.Key) ?zest.UpdateResult {
         }
         return if (state.forms.notes.handleKey(key)) .redraw else null;
     }
-    const slider = activeFormSlider(state) orelse return null;
-    const is_adjust = key.matches(vaxis.Key.left, .{}) or key.matches(vaxis.Key.right, .{}) or
-        key.matches('h', .{}) or key.matches('l', .{});
-    if (!is_adjust) return null;
-    // Claimed even when the value is already at its limit: letting
-    // the key through would switch tabs under the user's hand.
-    _ = slider.handleKey(key);
-    return .redraw;
-}
-
-fn activeFormSlider(state: *State) ?*zest.Slider(zest.Color) {
-    return switch (state.forms.control) {
-        .difficulty => &state.forms.difficulty,
-        .turn_timer => &state.forms.turn_timer,
-        .sound, .fog => null,
+    switch (state.forms.options.handleKey(key)) {
+        .changed => |field| {
+            announce(state, field);
+            return .redraw;
+        },
+        .handled => return .redraw,
+        .ignored => {},
+    }
+    // A sideways key on a row that moves sideways is claimed even when
+    // the value is already at its end: letting it through would switch
+    // tabs under the user's hand.
+    const sideways = key.matchesAny(&.{ vaxis.Key.left, vaxis.Key.right, 'h', 'l' }, .{});
+    const moves_sideways = switch (state.forms.options.focus) {
+        .game_speed, .difficulty, .turn_timer => true,
+        .sound_effects, .fog_of_war, .map_size => false,
     };
+    return if (sideways and moves_sideways) .idle else null;
 }
 
-pub fn updateFormsTab(state: *State, key: vaxis.Key) zest.UpdateResult {
-    if (!state.forms.focus.form.is(.options)) return .idle;
-    const last: usize = @typeInfo(FormControl).@"enum".fields.len - 1;
-    const index: usize = @intFromEnum(state.forms.control);
-    if (key.matches('j', .{}) or key.matches(vaxis.Key.down, .{})) {
-        state.forms.control = @enumFromInt(@min(index + 1, last));
-        return .redraw;
-    }
-    if (key.matches('k', .{}) or key.matches(vaxis.Key.up, .{})) {
-        state.forms.control = @enumFromInt(index -| 1);
-        return .redraw;
-    }
-    if (key.matches(vaxis.Key.home, .{}) or key.matches(vaxis.Key.end, .{})) {
-        if (activeFormSlider(state)) |slider| _ = slider.handleKey(key);
-        return .redraw;
-    }
-    switch (state.forms.control) {
-        .sound => if (state.forms.sound.handleKey(key)) announceCheckbox(state, .sound),
-        .fog => if (state.forms.fog.handleKey(key)) announceCheckbox(state, .fog),
-        .difficulty, .turn_timer => return .idle,
-    }
-    return .redraw;
-}
-
-fn announceCheckbox(state: *State, control: FormControl) void {
-    const text = switch (control) {
-        .sound => if (state.forms.sound.checked) "Sound on" else "Sound off",
-        .fog => if (state.forms.fog.checked) "Fog of war on" else "Fog of war off",
-        .difficulty, .turn_timer => return,
-    };
-    toast(state, .info, text);
+/// Everything the tab handles itself goes through its key claim.
+pub fn updateFormsTab(_: *State, _: vaxis.Key) zest.UpdateResult {
+    return .idle;
 }
 
 pub fn mouseFormsTab(state: *State, mouse: vaxis.Mouse) zest.UpdateResult {
-    // Sliders go first: one being dragged owns the pointer even
-    // after it leaves the track.
-    if (state.forms.difficulty.handleMouse(mouse)) return selectFormControl(state, .difficulty);
-    if (state.forms.turn_timer.handleMouse(mouse)) return selectFormControl(state, .turn_timer);
+    switch (state.forms.options.handleMouse(mouse)) {
+        .changed => |field| {
+            announce(state, field);
+            state.forms.focus.form.set(.options);
+            return .redraw;
+        },
+        .handled => {
+            state.forms.focus.form.set(.options);
+            return .redraw;
+        },
+        .ignored => {},
+    }
     const focused = panes.focusClickedPane(layout.forms_layout, &state.forms.focus, state.content_area, mouse);
-    if (state.forms.sound.handleMouse(mouse)) {
-        announceCheckbox(state, .sound);
-        return selectFormControl(state, .sound);
-    }
-    if (state.forms.fog.handleMouse(mouse)) {
-        announceCheckbox(state, .fog);
-        return selectFormControl(state, .fog);
-    }
     const edited = state.forms.notes.handleMouse(mouse);
     return if (focused or edited) .redraw else .idle;
 }
 
-/// Makes the clicked control the active one, so keys that follow act
-/// on what the user just touched.
-fn selectFormControl(state: *State, control: FormControl) zest.UpdateResult {
-    state.forms.focus.form.set(.options);
-    state.forms.control = control;
-    return .redraw;
+/// Confirms a change the user cannot see at a glance: a switch or a
+/// choice. Sliders show their value beside the track, and a notice
+/// on every step of a drag would bury the screen.
+fn announce(state: *State, field: OptionsForm.Field) void {
+    const value = state.forms.options.value;
+    var buf: [48]u8 = undefined;
+    const text = switch (field) {
+        .sound_effects => if (value.sound_effects) "Sound effects on" else "Sound effects off",
+        .fog_of_war => if (value.fog_of_war) "Fog of war on" else "Fog of war off",
+        .game_speed => std.fmt.bufPrint(&buf, "Game speed: {s}", .{
+            zest.RadioGroup(zest.Color, data.Speed).label(value.game_speed),
+        }) catch return,
+        .map_size => std.fmt.bufPrint(&buf, "Map size: {s}", .{
+            zest.Select(zest.Color, data.MapSize).label(value.map_size),
+        }) catch return,
+        .difficulty, .turn_timer => return,
+    };
+    toast(state, .info, text);
 }

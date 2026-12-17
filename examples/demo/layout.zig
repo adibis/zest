@@ -113,7 +113,7 @@ pub const forms_layout = zest.hsplit(.{
             .direction = zest.Direction.vertical,
             .size      = .{ .fraction = 1 },
             .children  = &.{
-                zest.pane(.{ .id = "options", .size = .{ .fixed = 7 } }),
+                zest.pane(.{ .id = "options", .size = .{ .fixed = 8 } }),
                 zest.pane(.{ .id = "notes",   .size = .{ .fraction = 1 } }),
             },
         }),

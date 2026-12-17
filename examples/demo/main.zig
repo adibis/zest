@@ -7,7 +7,8 @@
 //! Tab 2 (Log): a growing event log in a scrollable TextView that
 //! follows new lines until the user scrolls back, with timestamps and
 //! sources picked out in colour.
-//! Tab 3 (Forms): checkboxes, sliders and a multi-line notes editor.
+//! Tab 3 (Forms): a settings form built from the game options struct,
+//! above a multi-line notes editor.
 //! Tab 4 (Campaign): an order of battle in a collapsible tree, orders
 //! given through a radio group, a dropdown and a button, a confirm
 //! dialog to end the turn, and a bar chart of the standing on each
@@ -39,7 +40,7 @@
 //!   j/k or arrows — navigate list / table / log
 //!   g/G, PgUp/PgDn — top / bottom (and follow), page (Log tab)
 //!   w          — toggle line wrap (Log tab)
-//!   space, ←/→ — toggle a checkbox, adjust a slider (Forms tab)
+//!   space, ←/→ — toggle, open a menu, adjust a slider (Forms tab)
 //!   Esc, Ctrl-S — leave or save the notes editor (Forms tab)
 //!   h/l, j/k   — open / close / move in the tree (Campaign tab)
 //!   e          — end the turn (Campaign tab orders)
@@ -125,6 +126,8 @@ const tabs = std.EnumArray(data.Tab, TabSpec).init(.{
         .update      = forms.updateFormsTab,
         .mouse       = forms.mouseFormsTab,
         .claim       = forms.claimFormsKey,
+        .overlays    = forms.drawFormsOverlays,
+        .modalOpen   = forms.formsModalOpen,
     },
     .campaign = .{
         .activeFocus = campaign.campaignActiveFocus,

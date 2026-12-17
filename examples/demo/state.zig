@@ -134,19 +134,9 @@ pub const State = struct {
 
     /// The Forms tab's own state.
     pub const Forms = struct {
-        /// The options pane's controls, in the order j/k steps through them.
-        pub const Control = enum { sound, fog, difficulty, turn_timer };
-
-        focus:             layout.FormsFocus,
-        /// Which control in the options pane keys act on.
-        control:           Control,
-        sound:             zest.Checkbox(zest.Color),
-        fog:               zest.Checkbox(zest.Color),
-        difficulty:        zest.Slider(zest.Color),
-        turn_timer:        zest.Slider(zest.Color),
-        /// Draw-time scratch for the two slider readouts.
-        slider_value_bufs: [2][16]u8 = undefined,
-        notes:             zest.TextArea(zest.Color, data.notes_capacity),
+        focus:   layout.FormsFocus,
+        options: zest.Form(zest.Color, data.GameOptions),
+        notes:   zest.TextArea(zest.Color, data.notes_capacity),
     };
 
     /// The Campaign tab's own state.

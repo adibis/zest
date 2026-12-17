@@ -394,7 +394,8 @@ gallery + tick-driven bottom strip; the **Dashboard** tab carries a
 worked system-stats view (CPU/RAM gauges, network sparkline, process
 table); the **Log** tab carries a growing event log in a `TextView`
 with coloured timestamps and sources; the **Forms** tab carries
-checkboxes, sliders and a notes `TextArea`; the **Campaign** tab
+a `Form` of game options built from a struct, above a notes
+`TextArea`; the **Campaign** tab
 plays a small turn-based screen with a `Tree`, a `RadioGroup`, a
 `Select`, a `Confirm` dialog and a `BarChart`, all driven by enums.
 `h` / `l` (or `←` / `→`) switch tabs, `Ctrl-P` opens a command palette

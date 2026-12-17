@@ -99,6 +99,27 @@ pub const processes = [_]Process{
     .{ .pid =   93, .name = "syslogd",      .cpu_pct =  0.2, .mem_pct =  0.0 },
 };
 
+// The game options the Forms tab edits. The form is built from this
+// struct: each field's type picks its control, and the declaration
+// below gives the sliders their ranges and makes the map size a
+// dropdown, since a row of five sizes would crowd the pane.
+pub const Speed = enum { slow, normal, fast };
+pub const MapSize = enum { tiny, small, medium, large, huge };
+pub const GameOptions = struct {
+    sound_effects: bool    = false,
+    fog_of_war:    bool    = false,
+    game_speed:    Speed   = .normal,
+    map_size:      MapSize = .medium,
+    difficulty:    u8      = 3,
+    turn_timer:    u16     = 45,
+
+    pub const form = .{
+        .map_size   = .{ .control = .select },
+        .difficulty = .{ .min = 1, .max = 5, .suffix = " of 5" },
+        .turn_timer = .{ .min = 0, .max = 120, .step = 15, .suffix = " s" },
+    };
+};
+
 // The campaign's fixed sets. Each is an enum, so the radio group,
 // the select, the dialog and the chart all take their options,
 // labels and order straight from these declarations.
