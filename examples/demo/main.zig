@@ -88,6 +88,13 @@ const TabSpec = struct {
     claim:       ?*const fn (*State, vaxis.Key) ?zest.UpdateResult = null,
     /// Moves the tab's mock data on by one step of the clock.
     tick:        ?*const fn (*State) void = null,
+    /// Paints the tab's menus and dialogs over the whole screen,
+    /// after everything else, so they land on top.
+    overlays:    ?*const fn (*State, vaxis.Window, zest.DefaultTheme) void = null,
+    /// Whether one of those menus or dialogs is open. While one is,
+    /// it holds the keys and the mouse, tab strip included: a tab
+    /// switch would leave it open where nothing can reach it.
+    modalOpen:   ?*const fn (*State) bool = null,
 };
 
 const tabs = std.EnumArray(data.Tab, TabSpec).init(.{
@@ -125,6 +132,8 @@ const tabs = std.EnumArray(data.Tab, TabSpec).init(.{
         .update      = campaign.updateCampaignTab,
         .mouse       = campaign.mouseCampaignTab,
         .claim       = campaign.claimCampaignKey,
+        .overlays    = campaign.drawCampaignOverlays,
+        .modalOpen   = campaign.campaignModalOpen,
     },
 });
 
@@ -170,7 +179,14 @@ fn activeFocus(state: *State) ?*zest.FocusStack {
 
 fn anyModalOpen(state: *State) bool {
     return state.palette.isOpen() or state.search_popup.is_open or
-        state.help_popup.is_open or campaign.campaignModalOpen(state);
+        state.help_popup.is_open or tabModalOpen(state);
+}
+
+/// Only the active tab can have one open, since none can be left
+/// open across a tab switch.
+fn tabModalOpen(state: *State) bool {
+    const modalOpen = tabs.values[state.tab.active].modalOpen orelse return false;
+    return modalOpen(state);
 }
 
 /// Moves focus to the sidebar and onto one of its panes, as the
@@ -261,7 +277,7 @@ fn draw(state: *State, win: vaxis.Window) void {
     // a time, so their order here never matters.
     drawHelpPopup(state, win, theme);
     drawSearchPopup(state, win, theme);
-    campaign.drawCampaignOverlays(state, win, theme);
+    if (tabs.values[state.tab.active].overlays) |overlays| overlays(state, win, theme);
     state.palette.draw(win, &data.palette_labels, theme);
     // Toasts go above everything, popups included: a notice raised by
     // a palette pick has to be visible as the palette closes. Every
@@ -436,10 +452,8 @@ fn update(state: *State, event: zest.Event, alloc: std.mem.Allocator) zest.Updat
                 .dismissed => return .redraw,
                 .chosen => |i| return runPaletteAction(state, data.palette_entries[i].action),
             }
-            // The campaign's open menu or dialog is modal for the
-            // mouse too, the tab strip included: a tab switch would
-            // leave it open where its keys can no longer reach it.
-            if (campaign.campaignModalOpen(state)) return campaign.mouseCampaignTab(state, mouse);
+            // A tab's open menu or dialog is modal for the mouse too.
+            if (tabModalOpen(state)) return tabs.values[state.tab.active].mouse(state, mouse);
             // Toasts sit on top of everything else, so they get the
             // first look at clicks.
             if (state.toasts.handleMouse(mouse)) return .redraw;
