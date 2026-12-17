@@ -20,6 +20,25 @@ pub const FormControl = enum { sound, fog, difficulty, turn_timer };
 pub const OrderControl = enum { stance, weather, end_turn };
 
 pub const State = struct {
+    /// The Log tab's own state.
+    pub const Log = struct {
+        focus:      layout.LogFocus,
+        /// Event log text, as newline-terminated lines up to the length
+        /// below. The tick appends to it; the tab drops the oldest
+        /// lines when it fills, so it stays bounded.
+        buf:        [data.log_capacity]u8 = undefined,
+        len:        usize,
+        /// Whether the view scrolls, wraps and follows new lines.
+        view:       zest.TextView(zest.Color),
+        /// Draw-time scratch for the log status strip. Same lifetime
+        /// rules as the other label buffers.
+        status_buf: [64]u8 = undefined,
+        /// Colour ranges for the log, rebuilt from the text on every
+        /// draw. Rebuilding is cheaper to get right than keeping stored
+        /// ranges in step with lines dropped from the front of the log.
+        spans:      [data.log_span_capacity]zest.TextView(zest.Color).Span = undefined,
+    };
+
     /// The Dashboard tab's own state.
     pub const Dashboard = struct {
         /// Each tab keeps its own focus, so a tab switch leaves every
@@ -105,22 +124,7 @@ pub const State = struct {
     /// Mouse handlers use it to find the pane under the pointer,
     /// since an update has no window to ask.
     content_area:      zest.HitArea,
-    /// Focus state for the log tab.
-    log_focus:         layout.LogFocus,
-    /// Event log text, as newline-terminated lines up to the length
-    /// below. The tick appends to it; the log tab drops the oldest
-    /// lines when it fills, so it stays bounded.
-    log_buf:           [data.log_capacity]u8,
-    log_len:           usize,
-    /// Scroll / wrap / follow state for the log tab's TextView.
-    log_view:          zest.TextView(zest.Color),
-    /// Draw-time scratch for the log status strip. Same lifetime
-    /// rules as the other label buffers.
-    log_status_buf:    [64]u8,
-    /// Colour ranges for the log, rebuilt from the text on every
-    /// draw. Rebuilding is cheaper to get right than keeping stored
-    /// ranges in step with lines dropped from the front of the log.
-    log_spans:         [data.log_span_capacity]zest.TextView(zest.Color).Span,
+    log:               Log,
     /// Source of timestamps for toast expiry.
     io:                std.Io,
     /// Focus state for the forms tab.

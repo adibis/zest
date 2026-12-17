@@ -477,8 +477,8 @@ fn runPaletteAction(state: *State, action: data.PaletteAction) zest.UpdateResult
             toast(state, .info, std.fmt.bufPrint(&buf, "Switched to {s}", .{data.tab_labels.values[i]}) catch data.tab_labels.values[i]);
         },
         .toggle_wrap => {
-            state.log_view.wrap = !state.log_view.wrap;
-            toast(state, .info, if (state.log_view.wrap) "Log wrap on" else "Log wrap off");
+            state.log.view.wrap = !state.log.view.wrap;
+            toast(state, .info, if (state.log.view.wrap) "Log wrap on" else "Log wrap off");
         },
         .help => state.help_popup.open(),
         .quit => return .quit,
@@ -554,12 +554,7 @@ pub fn main(init: std.process.Init) !void {
             .style             = .{ .fg = .color_7, .bg = .color_0 },
         },
         .content_area      = .{},
-        .log_focus         = zest.Layout.focusStateInit(layout.log_layout),
-        .log_buf           = undefined,
-        .log_len           = 0,
-        .log_view          = .{ .style = .{ .fg = .color_7 }, .follow = true },
-        .log_status_buf    = undefined,
-        .log_spans         = undefined,
+        .log               = log.initial_state,
         .io                = init.io,
         .forms_focus       = zest.Layout.focusStateInit(layout.forms_layout),
         .form_control      = .sound,

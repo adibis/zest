@@ -14,8 +14,15 @@ const data = @import("data.zig");
 const panes = @import("panes.zig");
 const State = @import("state.zig").State;
 
+/// The tab's state at startup.
+pub const initial_state: State.Log = .{
+    .focus = zest.Layout.focusStateInit(layout.log_layout),
+    .len   = 0,
+    .view  = .{ .style = .{ .fg = .color_7 }, .follow = true },
+};
+
 pub fn logActiveFocus(state: *State) *zest.FocusStack {
-    return zest.Layout.focusStateActiveFocus(layout.log_layout, &state.log_focus);
+    return zest.Layout.focusStateActiveFocus(layout.log_layout, &state.log.focus);
 }
 
 pub fn drawLogTab(state: *State, content_win: vaxis.Window, theme: zest.DefaultTheme) void {
@@ -23,19 +30,19 @@ pub fn drawLogTab(state: *State, content_win: vaxis.Window, theme: zest.DefaultT
 
     const p = zest.Layout.panelsFromState(layout.log_layout, content_win,
         .{ .x = 0, .y = 0, .width = content_win.width, .height = content_win.height },
-        &state.log_focus);
+        &state.log.focus);
 
     const inner = p.events.win.child(.{
         .border = .{ .where = .all, .style = theme.resolve(panes.border_styles.pick(p.events.focused)) },
     });
-    const log_text = state.log_buf[0..state.log_len];
-    state.log_view.drawStyled(inner, log_text, logSpans(state, log_text), theme);
+    const log_text = state.log.buf[0..state.log.len];
+    state.log.view.drawStyled(inner, log_text, logSpans(state, log_text), theme);
 
-    const log = state.log_buf[0..state.log_len];
-    const status = std.fmt.bufPrint(&state.log_status_buf, " {d} lines  ·  {s}  ·  wrap {s}", .{
+    const log = state.log.buf[0..state.log.len];
+    const status = std.fmt.bufPrint(&state.log.status_buf, " {d} lines  ·  {s}  ·  wrap {s}", .{
         std.mem.count(u8, log, "\n"),
-        if (state.log_view.follow) "following" else "paused (G to follow)",
-        if (state.log_view.wrap) "on" else "off",
+        if (state.log.view.follow) "following" else "paused (G to follow)",
+        if (state.log.view.wrap) "on" else "off",
     }) catch "";
     zest.Text.draw(p.log_status.win, status, zest.DefaultStyle{ .fg = .color_8 }, theme, .{});
 }
@@ -49,7 +56,7 @@ fn logSpans(state: *State, text: []const u8) []const zest.TextView(zest.Color).S
     const source_colors = [_]zest.Color{ .color_4, .color_2, .color_3, .color_5, .color_6 };
     var n: usize = 0;
     var start: usize = 0;
-    while (start < text.len and n + 2 <= state.log_spans.len) {
+    while (start < text.len and n + 2 <= state.log.spans.len) {
         const end = std.mem.indexOfScalarPos(u8, text, start, '\n') orelse text.len;
         const line = text[start..end];
         // Lines not in the mock event format are left plain rather
@@ -58,8 +65,8 @@ fn logSpans(state: *State, text: []const u8) []const zest.TextView(zest.Color).S
             const source = std.mem.trimEnd(u8, line[stamp_len + 1 ..][0..source_len], " ");
             var hash: usize = 0;
             for (source) |b| hash +%= b;
-            state.log_spans[n] = .{ .start = start, .len = stamp_len, .style = .{ .fg = .color_8 } };
-            state.log_spans[n + 1] = .{
+            state.log.spans[n] = .{ .start = start, .len = stamp_len, .style = .{ .fg = .color_8 } };
+            state.log.spans[n + 1] = .{
                 .start = start + stamp_len + 1,
                 .len = source.len,
                 .style = .{ .fg = source_colors[hash % source_colors.len], .text = .{ .bold = true } },
@@ -68,23 +75,23 @@ fn logSpans(state: *State, text: []const u8) []const zest.TextView(zest.Color).S
         }
         start = end + 1;
     }
-    return state.log_spans[0..n];
+    return state.log.spans[0..n];
 }
 
 pub fn updateLogTab(state: *State, key: vaxis.Key) zest.UpdateResult {
     if (key.matches('w', .{})) {
-        state.log_view.wrap = !state.log_view.wrap;
+        state.log.view.wrap = !state.log.view.wrap;
         return .redraw;
     }
     // TextView ignores keys it doesn't know, so a redraw for an
     // unrecognised key is wasted but harmless.
-    state.log_view.handleKey(key);
+    state.log.view.handleKey(key);
     return .redraw;
 }
 
 pub fn mouseLogTab(state: *State, mouse: vaxis.Mouse) zest.UpdateResult {
-    const focused = panes.focusClickedPane(layout.log_layout, &state.log_focus, state.content_area, mouse);
-    const scrolled = state.log_view.handleMouse(mouse);
+    const focused = panes.focusClickedPane(layout.log_layout, &state.log.focus, state.content_area, mouse);
+    const scrolled = state.log.view.handleMouse(mouse);
     return if (focused or scrolled) .redraw else .idle;
 }
 
@@ -101,19 +108,19 @@ pub fn appendLog(state: *State, line: []const u8) void {
     const needed = line.len + 1;
     if (needed > data.log_capacity) return;
     var dropped: usize = 0;
-    while (state.log_len + needed > data.log_capacity) {
+    while (state.log.len + needed > data.log_capacity) {
         // The buffer only ever holds newline-terminated lines, so a
         // full buffer always has a newline to cut at.
-        const nl = std.mem.indexOfScalar(u8, state.log_buf[0..state.log_len], '\n').?;
+        const nl = std.mem.indexOfScalar(u8, state.log.buf[0..state.log.len], '\n').?;
         const cut = nl + 1;
-        std.mem.copyForwards(u8, state.log_buf[0 .. state.log_len - cut], state.log_buf[cut..state.log_len]);
-        state.log_len -= cut;
+        std.mem.copyForwards(u8, state.log.buf[0 .. state.log.len - cut], state.log.buf[cut..state.log.len]);
+        state.log.len -= cut;
         dropped += 1;
     }
-    if (!state.log_view.wrap) state.log_view.scroll -|= dropped;
-    @memcpy(state.log_buf[state.log_len..][0..line.len], line);
-    state.log_buf[state.log_len + line.len] = '\n';
-    state.log_len += needed;
+    if (!state.log.view.wrap) state.log.view.scroll -|= dropped;
+    @memcpy(state.log.buf[state.log.len..][0..line.len], line);
+    state.log.buf[state.log.len + line.len] = '\n';
+    state.log.len += needed;
 }
 
 /// A new event every fifth tick, so one arrives each half second.
