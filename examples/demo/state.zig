@@ -20,6 +20,28 @@ pub const FormControl = enum { sound, fog, difficulty, turn_timer };
 pub const OrderControl = enum { stance, weather, end_turn };
 
 pub const State = struct {
+    /// The Campaign tab's own state.
+    pub const Campaign = struct {
+        focus:            layout.CampaignFocus,
+        /// Which control in the orders pane keys act on.
+        control:          OrderControl,
+        forces:           zest.Tree(zest.Color, data.forces_nodes.len),
+        stance:           zest.RadioGroup(zest.Color, data.Stance),
+        weather:          zest.Select(zest.Color, data.Weather),
+        end_turn_button:  zest.Button(zest.Color),
+        end_turn_confirm: zest.Confirm(zest.Color, data.EndTurn),
+        turn:             u16,
+        standing:         std.EnumArray(data.Front, f32),
+        /// Draw-time scratch for each front's readout.
+        standing_bufs:    [@typeInfo(data.Front).@"enum".fields.len][8]u8 = undefined,
+        /// Draw-time scratch for the chart's heading and the dialog's
+        /// question. Separate because screen cells point into the text
+        /// until the frame is rendered, so one buffer cannot serve two
+        /// strings in the same frame.
+        fronts_title_buf: [48]u8 = undefined,
+        question_buf:     [96]u8 = undefined,
+    };
+
     /// The Forms tab's own state.
     pub const Forms = struct {
         focus:             layout.FormsFocus,
@@ -142,25 +164,7 @@ pub const State = struct {
     /// Source of timestamps for toast expiry.
     io:                std.Io,
     forms:             Forms,
-    /// Focus state for the campaign tab.
-    campaign_focus:    layout.CampaignFocus,
-    /// Which control in the orders pane keys act on.
-    order_control:     OrderControl,
-    forces:            zest.Tree(zest.Color, data.forces_nodes.len),
-    stance:            zest.RadioGroup(zest.Color, data.Stance),
-    weather:           zest.Select(zest.Color, data.Weather),
-    end_turn_button:   zest.Button(zest.Color),
-    end_turn_confirm:  zest.Confirm(zest.Color, data.EndTurn),
-    turn:              u16,
-    standing:          std.EnumArray(data.Front, f32),
-    /// Draw-time scratch for each front's readout.
-    standing_bufs:     [@typeInfo(data.Front).@"enum".fields.len][8]u8,
-    /// Draw-time scratch for the chart's heading and the dialog's
-    /// question. Separate because screen cells point into the text
-    /// until the frame is rendered, so one buffer cannot serve two
-    /// strings in the same frame.
-    fronts_title_buf:  [48]u8,
-    question_buf:      [96]u8,
+    campaign:          Campaign,
     palette:           zest.CommandPalette(zest.Color, data.palette_entries.len),
     toasts:            zest.Toast(zest.Color, 4),
     /// What Tab cycles while a modal is open: a single slot, so the

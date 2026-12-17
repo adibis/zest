@@ -558,48 +558,7 @@ pub fn main(init: std.process.Init) !void {
         .io                = init.io,
         .forms             = forms.initial_state,
         .modal_focus       = zest.FocusStack.init(zest.Focus.init(1)),
-        .campaign_focus    = zest.Layout.focusStateInit(layout.campaign_layout),
-        .order_control     = .stance,
-        .forces            = blk: {
-            var tree: zest.Tree(zest.Color, data.forces_nodes.len) = .{
-                .label_style  = .{ .fg = .color_7 },
-                .marker_style = .{ .fg = .color_4 },
-                .widget_theme = zest.mocha_widget,
-            };
-            tree.expandAll(&data.forces_nodes);
-            break :blk tree;
-        },
-        .stance            = .{
-            .orientation        = .horizontal,
-            .spacing            = 2,
-            .mark_style         = .{ .focused = .{ .fg = .color_4, .text = .{ .bold = true } }, .unfocused = .{ .fg = .color_8 } },
-            .label_style        = .{ .fg = .color_7 },
-            .chosen_label_style = .{ .fg = .color_4, .text = .{ .bold = true } },
-        },
-        .weather           = .{
-            .field_style     = .{ .focused = .{ .fg = .background, .bg = .color_4 }, .unfocused = .{ .fg = .color_7, .bg = .color_0 } },
-            .menu_style      = .{ .fg = .color_7, .bg = .color_0 },
-            .highlight_style = .{ .fg = .background, .bg = .color_4 },
-            .border_style    = .{ .fg = .color_4 },
-        },
-        .end_turn_button   = .{
-            .style = .{ .focused = .{ .fg = .background, .bg = .color_3, .text = .{ .bold = true } }, .unfocused = .{ .fg = .color_3 } },
-        },
-        .end_turn_confirm  = .{
-            .popup = .{
-                .title          = " End turn ",
-                .title_style    = .{ .fg = .background, .bg = .color_3, .text = .{ .bold = true } },
-                .border_style   = .{ .fg = .color_3 },
-                .body_style     = .{ .bg = .color_0 },
-            },
-            .message_style = .{ .fg = .color_7, .bg = .color_0 },
-            .button_style  = .{ .focused = .{ .fg = .background, .bg = .color_3 }, .unfocused = .{ .fg = .color_7, .bg = .color_0 } },
-        },
-        .turn              = 1,
-        .standing          = .init(.{ .ford = 4, .hill_fort = 6.5, .supply_road = 3 }),
-        .standing_bufs     = undefined,
-        .fronts_title_buf  = undefined,
-        .question_buf      = undefined,
+        .campaign          = campaign.initial_state,
         .palette           = .{
             .popup = .{
                 .width          = .{ .fixed = 40 },
