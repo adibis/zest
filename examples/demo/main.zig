@@ -179,8 +179,8 @@ fn anyModalOpen(state: *State) bool {
 /// enum is generated inside the focus state and has no name to write
 /// here; setting it still checks the value.
 fn focusSidebarPane(state: *State, pane: anytype) void {
-    state.focus.active_domain = .sidebar;
-    state.focus.sidebar.set(pane);
+    state.showcase.focus.active_domain = .sidebar;
+    state.showcase.focus.sidebar.set(pane);
 }
 
 /// Where the query first appears in the text, ignoring ASCII case,
@@ -370,7 +370,7 @@ fn update(state: *State, event: zest.Event, alloc: std.mem.Allocator) zest.Updat
                         // a proper case-fold instead.
                         for (data.files_items, 0..) |item, i| {
                             if (asciiIndexOfIgnoreCase(item, query) != null) {
-                                state.files_list.selected = i;
+                                state.showcase.files_list.selected = i;
                                 focusSidebarPane(state, .files);
                                 break;
                             }
@@ -451,7 +451,7 @@ fn update(state: *State, event: zest.Event, alloc: std.mem.Allocator) zest.Updat
         .winsize, .focus_changed => return .redraw,
         .color_scheme => |cs| {
             state.color_scheme = cs;
-            state.files_list.widget_theme = if (cs == .dark) zest.mocha_widget else zest.latte_widget;
+            state.showcase.files_list.widget_theme = if (cs == .dark) zest.mocha_widget else zest.latte_widget;
             return .redraw;
         },
         .tick => {
@@ -497,21 +497,10 @@ pub fn main(init: std.process.Init) !void {
     const no_color = if (init.environ_map.get("NO_COLOR")) |v| v.len > 0 else false;
 
     var state: State = .{
-        .focus             = zest.Layout.focusStateInit(layout.showcase_layout),
+        .showcase          = showcase.initial_state,
         .color_scheme      = .dark,
-        .files_list        = .{ .widget_theme = zest.mocha_widget },
-        .progress_fraction = 0.0,
         .spinner           = .{ .style = .{ .fg = .color_4 } },
-        .progress_history  = .{0.0} ** 80,
         .no_color          = no_color,
-        .progress_text_buf = undefined,
-        .gauge_text_buf    = undefined,
-        .showcase_label_bufs = undefined,
-        .showcase_table      = blk: {
-            var t = panes.mochaTableChrome(&showcase.showcase_table_columns);
-            t.selected = 1;
-            break :blk t;
-        },
         .tick_counter      = 0,
         .tab               = .{
             .labels         = &data.tab_labels.values,

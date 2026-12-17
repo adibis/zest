@@ -50,14 +50,27 @@ const showcase_v_gauge_purple = zest.Gauge(zest.Color){ .orientation = .vertical
 // Showcase table — three columns demonstrating mixed Size variants and
 // per-column alignment. Selection highlight uses the same widget theme
 // the sidebar list consumes, so the focused row reads consistently.
-pub const showcase_table_columns = [_]zest.TableColumn(zest.Color){
+const showcase_table_columns = [_]zest.TableColumn(zest.Color){
     .{ .header = "Widget",   .size = .{ .fraction = 2 } },
     .{ .header = "Frames",   .size = .{ .fixed = 8 }, .alignment = .right },
     .{ .header = "Notes",    .size = .{ .fraction = 3 } },
 };
 
+/// The tab's state at startup.
+pub const initial_state: State.Showcase = .{
+    .focus             = zest.Layout.focusStateInit(layout.showcase_layout),
+    .files_list        = .{ .widget_theme = zest.mocha_widget },
+    .progress_fraction = 0.0,
+    .progress_history  = .{0.0} ** 80,
+    .table             = blk: {
+        var t = panes.mochaTableChrome(&showcase_table_columns);
+        t.selected = 1;
+        break :blk t;
+    },
+};
+
 pub fn showcaseActiveFocus(state: *State) *zest.FocusStack {
-    return zest.Layout.focusStateActiveFocus(layout.showcase_layout, &state.focus);
+    return zest.Layout.focusStateActiveFocus(layout.showcase_layout, &state.showcase.focus);
 }
 
 pub fn drawShowcaseTab(state: *State, content_win: vaxis.Window, theme: zest.DefaultTheme) void {
@@ -65,7 +78,7 @@ pub fn drawShowcaseTab(state: *State, content_win: vaxis.Window, theme: zest.Def
 
     const p = zest.Layout.panelsFromState(layout.showcase_layout, content_win,
         .{ .x = 0, .y = 0, .width = content_win.width, .height = content_win.height },
-        &state.focus);
+        &state.showcase.focus);
 
     const files_inner = drawSidebarPane(p.files,    "1 files",    theme);
     _ = drawSidebarPane(p.branches, "2 branches", theme);
@@ -73,14 +86,14 @@ pub fn drawShowcaseTab(state: *State, content_win: vaxis.Window, theme: zest.Def
     _ = drawSidebarPane(p.stash,    "4 stash",    theme);
 
     const list_win = files_inner.child(.{ .y_off = 1, .height = files_inner.height -| 1 });
-    state.files_list.draw(list_win, &data.files_items, p.files.focused, theme);
+    state.showcase.files_list.draw(list_win, &data.files_items, p.files.focused, theme);
 
     drawShowcase(p.showcase.win, p.showcase.focused,
-        data.files_items[state.files_list.selected], theme, state);
+        data.files_items[state.showcase.files_list.selected], theme, state);
 
     // Progress bar with a centred percentage label.
-    const pct_text = fmtPct(&state.progress_text_buf, state.progress_fraction);
-    progress_bar.draw(p.progress.win, state.progress_fraction, theme, .{
+    const pct_text = fmtPct(&state.showcase.progress_text_buf, state.showcase.progress_fraction);
+    progress_bar.draw(p.progress.win, state.showcase.progress_fraction, theme, .{
         .text       = pct_text,
         .in_filled  = .{ .fg = .background, .bg = .color_2, .text = .{ .bold = true } },
         .in_partial = .{ .fg = .color_7,    .bg = .color_8, .text = .{ .bold = true } },
@@ -89,17 +102,17 @@ pub fn drawShowcaseTab(state: *State, content_win: vaxis.Window, theme: zest.Def
 
     // Gauge fraction tracks the sidebar's selected file.
     const loading_fraction = if (data.files_items.len > 0)
-        @as(f32, @floatFromInt(state.files_list.selected + 1)) /
+        @as(f32, @floatFromInt(state.showcase.files_list.selected + 1)) /
         @as(f32, @floatFromInt(data.files_items.len))
     else
         0.0;
-    const gauge_text = fmtPct(&state.gauge_text_buf, loading_fraction);
+    const gauge_text = fmtPct(&state.showcase.gauge_text_buf, loading_fraction);
     loading_gauge.draw(p.loading.win, loading_fraction, theme, .{
         .text  = gauge_text,
         .style = .{ .fg = .foreground, .text = .{ .bold = true } },
     });
 
-    progress_sparkline.draw(p.log.win, &state.progress_history, theme);
+    progress_sparkline.draw(p.log.win, &state.showcase.progress_history, theme);
 }
 
 fn drawSidebarPane(panel: zest.Panel, label: []const u8, theme: zest.DefaultTheme) vaxis.Window {
@@ -177,7 +190,7 @@ fn drawShowcase(
     for (bars) |b| {
         if (row >= inner.height) return;
         const bar_win = inner.child(.{ .x_off = 2, .y_off = row, .height = 1, .width = inner.width -| 4 });
-        const label = fmtPct(state.showcase_label_bufs[b.label_buf_idx][0..], b.frac);
+        const label = fmtPct(state.showcase.label_bufs[b.label_buf_idx][0..], b.frac);
         b.bar.draw(bar_win, b.frac, theme, .{
             .text       = label,
             .in_filled  = .{ .fg = .background, .bg = b.bg_fill,  .text = .{ .bold = true } },
@@ -316,7 +329,7 @@ fn drawShowcase(
     if (row < inner.height) {
         const sl_win = inner.child(.{ .x_off = 2, .y_off = row, .height = 1, .width = inner.width -| 4 });
         const sl = zest.Sparkline(zest.Color){ .style = .{ .fg = .color_2 } };
-        sl.draw(sl_win, &state.progress_history, theme);
+        sl.draw(sl_win, &state.showcase.progress_history, theme);
         row += 1;
     }
     row += 1;
@@ -339,7 +352,7 @@ fn drawShowcase(
             .width  = inner.width -| 4,
             .height = 4,
         });
-        state.showcase_table.draw(tbl_win, &data.showcase_table_rows, focused, theme);
+        state.showcase.table.draw(tbl_win, &data.showcase_table_rows, focused, theme);
         row += 5;
     }
 
@@ -391,25 +404,25 @@ fn drawShowcase(
 
 pub fn updateShowcaseTab(state: *State, key: vaxis.Key) zest.UpdateResult {
     if (key.matches('w', .{ .ctrl = true })) {
-        state.focus.active_domain = if (state.focus.active_domain == .sidebar) .main else .sidebar;
+        state.showcase.focus.active_domain = if (state.showcase.focus.active_domain == .sidebar) .main else .sidebar;
         return .redraw;
     }
     switch (key.codepoint) {
         'j', 'k', vaxis.Key.down, vaxis.Key.up => {
-            if (state.focus.active_domain == .sidebar and state.focus.sidebar.is(.files)) {
-                state.files_list.handleKey(key, data.files_items.len);
-            } else if (state.focus.active_domain == .main) {
-                state.showcase_table.handleKey(key, data.showcase_table_rows.len);
+            if (state.showcase.focus.active_domain == .sidebar and state.showcase.focus.sidebar.is(.files)) {
+                state.showcase.files_list.handleKey(key, data.files_items.len);
+            } else if (state.showcase.focus.active_domain == .main) {
+                state.showcase.table.handleKey(key, data.showcase_table_rows.len);
             }
             return .redraw;
         },
         '0' => {
-            state.focus.active_domain = .main;
-            state.focus.main.set(.showcase);
+            state.showcase.focus.active_domain = .main;
+            state.showcase.focus.main.set(.showcase);
         },
         '1'...'4' => |ch| {
-            state.focus.active_domain = .sidebar;
-            state.focus.sidebar.set(switch (ch) {
+            state.showcase.focus.active_domain = .sidebar;
+            state.showcase.focus.sidebar.set(switch (ch) {
                 '1' => .files,
                 '2' => .branches,
                 '3' => .commits,
@@ -423,24 +436,24 @@ pub fn updateShowcaseTab(state: *State, key: vaxis.Key) zest.UpdateResult {
 }
 
 pub fn mouseShowcaseTab(state: *State, mouse: vaxis.Mouse) zest.UpdateResult {
-    const focused = panes.focusClickedPane(layout.showcase_layout, &state.focus, state.content_area, mouse);
-    const list_hit = state.files_list.handleMouse(mouse, data.files_items.len);
-    const table_hit = state.showcase_table.handleMouse(mouse, data.showcase_table_rows.len);
+    const focused = panes.focusClickedPane(layout.showcase_layout, &state.showcase.focus, state.content_area, mouse);
+    const list_hit = state.showcase.files_list.handleMouse(mouse, data.files_items.len);
+    const table_hit = state.showcase.table.handleMouse(mouse, data.showcase_table_rows.len);
     return if (focused or list_hit or table_hit) .redraw else .idle;
 }
 
 /// Moves the progress bar on and records it for the sparkline. At the
 /// demo's 100 ms tick, a step of 0.005 fills the bar once every 20 s.
 pub fn tickShowcaseTab(state: *State) void {
-    state.progress_fraction = @mod(state.progress_fraction + 0.005, 1.0);
+    state.showcase.progress_fraction = @mod(state.showcase.progress_fraction + 0.005, 1.0);
     // Shift the history left by one and append the latest sample on
     // the right. Demo simplification; see the field's doc.
     std.mem.copyForwards(
         f32,
-        state.progress_history[0 .. state.progress_history.len - 1],
-        state.progress_history[1..],
+        state.showcase.progress_history[0 .. state.showcase.progress_history.len - 1],
+        state.showcase.progress_history[1..],
     );
-    state.progress_history[state.progress_history.len - 1] = state.progress_fraction;
+    state.showcase.progress_history[state.showcase.progress_history.len - 1] = state.showcase.progress_fraction;
 }
 
 /// Formats a fraction in [0,1] as a whole percentage. The caller

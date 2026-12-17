@@ -20,6 +20,29 @@ pub const FormControl = enum { sound, fog, difficulty, turn_timer };
 pub const OrderControl = enum { stance, weather, end_turn };
 
 pub const State = struct {
+    /// The Showcase tab's own state.
+    pub const Showcase = struct {
+        focus:             layout.ShowcaseFocus,
+        files_list:        zest.DefaultList,
+        /// Advanced by every tick; wraps at 1.0 — drives the progress widget.
+        progress_fraction: f32,
+        /// Recent progress samples, drawn by the bottom strip's
+        /// sparkline. New samples shift in from the right on every tick.
+        /// Shifting the whole array is a demo simplification for clarity;
+        /// production code would use a ring buffer with a write index.
+        progress_history:  [80]f32,
+        /// Draw-time scratch for the bottom strip's progress and gauge
+        /// labels and the gallery's bar labels.
+        progress_text_buf: [8]u8 = undefined,
+        gauge_text_buf:    [8]u8 = undefined,
+        label_bufs:        [3][8]u8 = undefined,
+        /// Display-only table for the gallery. Carries its own
+        /// selection state so the focused-row highlight stays consistent
+        /// across frames; the demo doesn't currently route keys to it,
+        /// so the selection is a static demonstration.
+        table:             zest.Table(zest.Color),
+    };
+
     /// The Campaign tab's own state.
     pub const Campaign = struct {
         focus:            layout.CampaignFocus,
@@ -104,36 +127,13 @@ pub const State = struct {
         net_label_buf:      [32]u8 = undefined,
     };
 
-    focus:             layout.ShowcaseFocus,
-    files_list:        zest.DefaultList,
+    showcase:          Showcase,
     color_scheme:      vaxis.Color.Scheme,
-    /// Advanced by every tick; wraps at 1.0 — drives the progress widget.
-    progress_fraction: f32,
     /// Stepped to the next frame on every tick; renders in the footer.
     spinner:           zest.Spinner(zest.Color),
-    /// Recent progress samples, drawn by the bottom strip's
-    /// sparkline. New samples shift in from the right on every tick.
-    /// Shifting the whole array is a demo simplification for clarity;
-    /// production code would use a ring buffer with a write index.
-    progress_history:  [80]f32,
     /// True when NO_COLOR is set in the environment at startup. Drives
     /// the draw-time theme selection.
     no_color:          bool,
-    /// Per-frame buffer backing the progress bar's overlaid label. Kept
-    /// here because the screen reads the text at render time, after
-    /// the drawing code has returned. Rewritten on every draw; safe
-    /// because drawing happens on the one thread, between events.
-    progress_text_buf: [8]u8,
-    /// Same constraints as the progress label — overwritten every frame.
-    gauge_text_buf:    [8]u8,
-    /// Backing buffers for the showcase gallery's per-bar labels.
-    /// Same lifetime rules as the other text buffers.
-    showcase_label_bufs: [3][8]u8,
-    /// Display-only Table for the showcase gallery. Carries its own
-    /// selection state so the focused-row highlight stays consistent
-    /// across frames; the demo doesn't currently route keys to it,
-    /// so the selection is a static demonstration.
-    showcase_table:      zest.Table(zest.Color),
     /// Free-running tick count used for the showcase spinners. Driving
     /// them from the footer spinner's frame would tie them to its
     /// 10-frame cycle and rotate the 4-frame sets at 2.5 Hz
