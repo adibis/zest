@@ -50,6 +50,7 @@ const zest = @import("zest");
 const layout = @import("layout.zig");
 const data = @import("data.zig");
 const panes = @import("panes.zig");
+const dashboard = @import("dashboard.zig");
 const showcase = @import("showcase.zig");
 const State = @import("state.zig").State;
 const FormControl = @import("state.zig").FormControl;
@@ -97,10 +98,10 @@ const tabs = std.EnumArray(data.Tab, TabSpec).init(.{
         .mouse       = showcase.mouseShowcaseTab,
     },
     .dashboard = .{
-        .activeFocus = dashboardActiveFocus,
-        .draw        = drawDashboardTab,
-        .update      = updateDashboardTab,
-        .mouse       = mouseDashboardTab,
+        .activeFocus = dashboard.dashboardActiveFocus,
+        .draw        = dashboard.drawDashboardTab,
+        .update      = dashboard.updateDashboardTab,
+        .mouse       = dashboard.mouseDashboardTab,
     },
     .log = .{
         .activeFocus = logActiveFocus,
@@ -153,35 +154,6 @@ const view_help = [_]zest.HelpRow{
     .{ .keys = "Esc",    .text = "Close this popup"                        },
 };
 
-const process_columns = [_]zest.TableColumn(zest.Color){
-    .{ .header = "  PID", .size = .{ .fixed = 7 },    .alignment = .right },
-    .{ .header = "NAME",  .size = .{ .fraction = 1 } },
-    .{ .header = "CPU",   .size = .{ .fixed = 8 },    .alignment = .right },
-    .{ .header = "MEM",   .size = .{ .fixed = 8 },    .alignment = .right },
-};
-
-/// Flatten `processes` into the `[]const []const []const u8` shape
-/// `Table.draw` consumes. Cells are formatted into buffers on
-/// `state.process_row_buf` so the returned slices outlive the
-/// frame — same lifetime contract fmtPct's scratch buffer honours.
-///
-/// Written from `draw()` each frame; safe because App.run calls
-/// draw synchronously between events and no second writer exists
-/// in the demo's threading model.
-fn formatProcessRows(state: *State) []const []const []const u8 {
-    for (data.processes, 0..) |proc, i| {
-        const buf = &state.process_row_buf[i];
-        state.process_row_slices[i] = .{
-            std.fmt.bufPrint(&buf[0], "{d}",  .{proc.pid})     catch "",
-            proc.name,
-            std.fmt.bufPrint(&buf[1], "{d:.1}%", .{proc.cpu_pct}) catch "",
-            std.fmt.bufPrint(&buf[2], "{d:.1}%", .{proc.mem_pct}) catch "",
-        };
-        state.process_rows[i] = &state.process_row_slices[i];
-    }
-    return state.process_rows[0..data.processes.len];
-}
-
 fn activeFocus(state: *State) *zest.FocusStack {
     // While a popup, menu or dialog is open, Tab must not move focus
     // between the panes hidden behind it. A one-slot stack gives Tab
@@ -193,10 +165,6 @@ fn activeFocus(state: *State) *zest.FocusStack {
 fn anyModalOpen(state: *State) bool {
     return state.palette.isOpen() or state.search_popup.is_open or
         state.help_popup.is_open or campaignModalOpen(state);
-}
-
-fn dashboardActiveFocus(state: *State) *zest.FocusStack {
-    return zest.Layout.focusStateActiveFocus(layout.dashboard_layout, &state.dashboard_focus);
 }
 
 fn logActiveFocus(state: *State) *zest.FocusStack {
@@ -295,14 +263,6 @@ fn asciiIndexOfIgnoreCase(haystack: []const u8, needle: []const u8) ?usize {
     return null;
 }
 
-/// Format a "{prefix}  {N}%" label for the dashboard's gauge headings.
-/// Shares the NaN-safety guard from `fmtPct`.
-fn fmtPctLabel(buf: []u8, prefix: []const u8, fraction: f32) []const u8 {
-    const safe = if (std.math.isNan(fraction)) 0.0 else fraction;
-    const pct: u32 = @intFromFloat(std.math.clamp(safe, 0.0, 1.0) * 100.0);
-    return std.fmt.bufPrint(buf, "{s}  {d}%", .{ prefix, pct }) catch "";
-}
-
 // --- Widget instances --------------------------------------------------------
 
 const title_bar = zest.TitleBar(zest.Color){};
@@ -317,20 +277,6 @@ const form_slider_chrome = zest.Slider(zest.Color){
     .filled_style = .{ .fg = .color_4 },
     .empty_style  = .{ .fg = .color_8 },
     .knob_style   = .{ .focused = .{ .fg = .color_4, .text = .{ .bold = true } }, .unfocused = .{ .fg = .color_7 } },
-};
-
-// --- Dashboard widget instances ---------------------------------------------
-
-const cpu_gauge = zest.Gauge(zest.Color){
-    .orientation  = .horizontal,
-    .filled_style = .{ .fg = .color_2 }, // green
-};
-const ram_gauge = zest.Gauge(zest.Color){
-    .orientation  = .horizontal,
-    .filled_style = .{ .fg = .color_4 }, // blue
-};
-const net_sparkline = zest.Sparkline(zest.Color){
-    .style = .{ .fg = .color_5 },
 };
 
 // --- Draw --------------------------------------------------------------------
@@ -454,19 +400,6 @@ fn drawHelpPopup(state: *State, win: vaxis.Window, theme: zest.DefaultTheme) voi
         }, .{ .row_offset = row, .col_offset = 2 + key_width + 3, .wrap = .none });
         row += 1;
     }
-}
-
-fn drawDashboardTab(state: *State, content_win: vaxis.Window, theme: zest.DefaultTheme) void {
-    if (content_win.width == 0 or content_win.height == 0) return;
-
-    const p = zest.Layout.panelsFromState(layout.dashboard_layout, content_win,
-        .{ .x = 0, .y = 0, .width = content_win.width, .height = content_win.height },
-        &state.dashboard_focus);
-
-    drawDashboardOverview(state, p.overview.win, theme);
-    drawDashboardNetwork(state, p.network.win, theme);
-    const rows = formatProcessRows(state);
-    state.dashboard_table.draw(p.processes.win, rows, p.processes.focused, theme);
 }
 
 fn drawLogTab(state: *State, content_win: vaxis.Window, theme: zest.DefaultTheme) void {
@@ -651,50 +584,6 @@ fn drawFormSlider(
     zest.Text.draw(row.child(.{ .width = label_w }), label, zest.DefaultStyle{ .fg = .color_7 }, theme, .{});
     slider.draw(row.child(.{ .x_off = label_w, .width = row.width - label_w - readout_w }), focused, theme);
     zest.Text.draw(row.child(.{ .x_off = row.width - readout_w + 1 }), readout, zest.DefaultStyle{ .fg = .color_7 }, theme, .{});
-}
-
-fn drawDashboardOverview(state: *State, win: vaxis.Window, theme: zest.DefaultTheme) void {
-    if (win.height == 0) return;
-    const half_w: u16 = win.width / 2;
-    if (half_w < 6) return;
-
-    const cpu_label = fmtPctLabel(&state.cpu_label_buf, "CPU", state.cpu_fraction);
-    const ram_label = fmtPctLabel(&state.ram_label_buf, "RAM", state.ram_fraction);
-    const label_style = zest.DefaultStyle{ .fg = .color_7, .text = .{ .bold = true } };
-
-    const cpu_win = win.child(.{ .width = half_w });
-    cpu_gauge.draw(cpu_win, state.cpu_fraction, theme, .{
-        .text  = cpu_label,
-        .style = label_style,
-    });
-
-    const ram_win = win.child(.{ .x_off = half_w, .width = win.width - half_w });
-    ram_gauge.draw(ram_win, state.ram_fraction, theme, .{
-        .text  = ram_label,
-        .style = label_style,
-    });
-}
-
-fn drawDashboardNetwork(state: *State, win: vaxis.Window, theme: zest.DefaultTheme) void {
-    if (win.height == 0 or win.width == 0) return;
-    const latest = std.math.clamp(
-        state.net_history[state.net_history.len - 1],
-        0.0,
-        1.0,
-    );
-    const kbps: u32 = @intFromFloat(latest * data.net_peak_kbps);
-    const label = std.fmt.bufPrint(
-        &state.net_label_buf,
-        "Network  ·  {d} KB/s",
-        .{kbps},
-    ) catch "";
-    zest.Text.draw(win, label,
-        zest.DefaultStyle{ .fg = .color_7, .text = .{ .bold = true } }, theme, .{});
-    if (win.height >= 3) {
-        const sl_y: u16 = win.height - 1;
-        const sl_win = win.child(.{ .y_off = sl_y, .height = 1 });
-        net_sparkline.draw(sl_win, &state.net_history, theme);
-    }
 }
 
 fn update(state: *State, event: zest.Event, alloc: std.mem.Allocator) zest.UpdateResult {
@@ -1103,22 +992,6 @@ fn resolveTurn(state: *State) void {
     state.turn +|= 1;
 }
 
-fn updateDashboardTab(state: *State, key: vaxis.Key) zest.UpdateResult {
-    switch (key.codepoint) {
-        'j', 'k', vaxis.Key.down, vaxis.Key.up => {
-            state.dashboard_table.handleKey(key, data.processes.len);
-            return .redraw;
-        },
-        else => return .idle,
-    }
-}
-
-fn mouseDashboardTab(state: *State, mouse: vaxis.Mouse) zest.UpdateResult {
-    const focused = panes.focusClickedPane(layout.dashboard_layout, &state.dashboard_focus, state.content_area, mouse);
-    const table_hit = state.dashboard_table.handleMouse(mouse, data.processes.len);
-    return if (focused or table_hit) .redraw else .idle;
-}
-
 fn mouseLogTab(state: *State, mouse: vaxis.Mouse) zest.UpdateResult {
     const focused = panes.focusClickedPane(layout.log_layout, &state.log_focus, state.content_area, mouse);
     const scrolled = state.log_view.handleMouse(mouse);
@@ -1169,7 +1042,7 @@ pub fn main(init: std.process.Init) !void {
             .inactive_style = .{ .fg = .color_8 },
         },
         .dashboard_focus   = zest.Layout.focusStateInit(layout.dashboard_layout),
-        .dashboard_table    = panes.mochaTableChrome(&process_columns),
+        .dashboard_table    = panes.mochaTableChrome(&dashboard.process_columns),
         .process_row_buf    = undefined,
         .process_row_slices = undefined,
         .process_rows       = undefined,
