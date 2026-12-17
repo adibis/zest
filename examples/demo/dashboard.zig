@@ -134,6 +134,24 @@ pub fn mouseDashboardTab(state: *State, mouse: vaxis.Mouse) zest.UpdateResult {
     return if (focused or table_hit) .redraw else .idle;
 }
 
+/// Sine walks rather than real system figures, so the gauges always
+/// have something to show on any machine.
+pub fn tickDashboardTab(state: *State) void {
+    const t: f32 = @as(f32, @floatFromInt(state.tick_counter)) * 0.05;
+    state.cpu_fraction = 0.5 + 0.4 * @sin(t);
+    state.ram_fraction = 0.4 + 0.2 * @sin(t * 0.3);
+    std.mem.copyForwards(
+        f32,
+        state.net_history[0 .. state.net_history.len - 1],
+        state.net_history[1..],
+    );
+    state.net_history[state.net_history.len - 1] = std.math.clamp(
+        0.3 + 0.3 * @sin(t * 0.7) + 0.2 * @sin(t * 2.1),
+        0.0,
+        1.0,
+    );
+}
+
 /// Format a "{prefix}  {N}%" label for the dashboard's gauge headings.
 /// NaN reads as zero, because converting NaN to an integer is
 /// illegal and a gauge fed a bad sample should not crash the demo.

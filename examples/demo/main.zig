@@ -75,10 +75,10 @@ const footer_h: u16 = 1;
 const chrome_h: u16 = header_h + tabs_h + footer_h;
 
 /// Per-tab dispatch. Focus, drawing, key and mouse routing all look
-/// up the active tab here, so adding a tab is a name in the data
-/// file's tab list, an entry here, and the tab's own functions. The
-/// table is keyed by the same enum as the names, so leaving either
-/// out fails to compile.
+/// up the active tab here, and the clock steps every tab through it,
+/// so adding a tab is a name in the data file's tab list, an entry
+/// here, and the tab's own functions. The table is keyed by the same
+/// enum as the names, so leaving either out fails to compile.
 const TabSpec = struct {
     activeFocus: *const fn (*State) *zest.FocusStack,
     draw:        *const fn (*State, vaxis.Window, zest.DefaultTheme) void,
@@ -88,6 +88,8 @@ const TabSpec = struct {
     /// editor needs this, or typing an "h" or a "q" into it would
     /// switch tabs or quit. Returning null hands the key on.
     claim:       ?*const fn (*State, vaxis.Key) ?zest.UpdateResult = null,
+    /// Moves the tab's mock data on by one step of the clock.
+    tick:        ?*const fn (*State) void = null,
 };
 
 const tabs = std.EnumArray(data.Tab, TabSpec).init(.{
@@ -96,18 +98,21 @@ const tabs = std.EnumArray(data.Tab, TabSpec).init(.{
         .draw        = showcase.drawShowcaseTab,
         .update      = showcase.updateShowcaseTab,
         .mouse       = showcase.mouseShowcaseTab,
+        .tick        = showcase.tickShowcaseTab,
     },
     .dashboard = .{
         .activeFocus = dashboard.dashboardActiveFocus,
         .draw        = dashboard.drawDashboardTab,
         .update      = dashboard.updateDashboardTab,
         .mouse       = dashboard.mouseDashboardTab,
+        .tick        = dashboard.tickDashboardTab,
     },
     .log = .{
         .activeFocus = log.logActiveFocus,
         .draw        = log.drawLogTab,
         .update      = log.updateLogTab,
         .mouse       = log.mouseLogTab,
+        .tick        = log.tickLogTab,
     },
     .forms = .{
         .activeFocus = forms.formsActiveFocus,
@@ -450,38 +455,14 @@ fn update(state: *State, event: zest.Event, alloc: std.mem.Allocator) zest.Updat
             return .redraw;
         },
         .tick => {
-            // ~5 ticks/sec at the demo's 100 ms interval. Step is 0.005 so
-            // one full bar cycle takes 20 s. Spinner advances once per
-            // tick — best-effort cadence, may lurch under load.
-            state.progress_fraction = @mod(state.progress_fraction + 0.005, 1.0);
+            // The spinner advances once per tick: best-effort cadence,
+            // so it may lurch under load.
             state.spinner.advance();
             _ = state.toasts.expire(std.Io.Timestamp.now(state.io, .awake));
             state.tick_counter +%= 1;
-            if (state.tick_counter % 5 == 0) log.appendMockLogLine(state);
-            // Shift the showcase history buffer left by one and append the
-            // latest sample on the right. Demo simplification — see field doc.
-            std.mem.copyForwards(
-                f32,
-                state.progress_history[0 .. state.progress_history.len - 1],
-                state.progress_history[1..],
-            );
-            state.progress_history[state.progress_history.len - 1] = state.progress_fraction;
-
-            // Dashboard mock walks — sine-driven so the gauges always
-            // have something to show without depending on real sysinfo.
-            const t: f32 = @as(f32, @floatFromInt(state.tick_counter)) * 0.05;
-            state.cpu_fraction = 0.5 + 0.4 * @sin(t);
-            state.ram_fraction = 0.4 + 0.2 * @sin(t * 0.3);
-            std.mem.copyForwards(
-                f32,
-                state.net_history[0 .. state.net_history.len - 1],
-                state.net_history[1..],
-            );
-            state.net_history[state.net_history.len - 1] = std.math.clamp(
-                0.3 + 0.3 * @sin(t * 0.7) + 0.2 * @sin(t * 2.1),
-                0.0,
-                1.0,
-            );
+            // Every tab steps, not only the one on screen, so a tab
+            // shows fresh data the moment it is switched to.
+            for (tabs.values) |spec| if (spec.tick) |tick| tick(state);
             return .redraw;
         },
         else => return .idle,

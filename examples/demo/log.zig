@@ -116,9 +116,14 @@ pub fn appendLog(state: *State, line: []const u8) void {
     state.log_len += needed;
 }
 
+/// A new event every fifth tick, so one arrives each half second.
+pub fn tickLogTab(state: *State) void {
+    if (state.tick_counter % 5 == 0) appendMockLogLine(state);
+}
+
 /// Append the next mock event, stamped with the elapsed demo time
 /// derived from the tick counter (100 ms per tick).
-pub fn appendMockLogLine(state: *State) void {
+fn appendMockLogLine(state: *State) void {
     const n = state.tick_counter / 5;
     const tenths = state.tick_counter;
     var buf: [256]u8 = undefined;

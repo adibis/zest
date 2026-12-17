@@ -429,6 +429,20 @@ pub fn mouseShowcaseTab(state: *State, mouse: vaxis.Mouse) zest.UpdateResult {
     return if (focused or list_hit or table_hit) .redraw else .idle;
 }
 
+/// Moves the progress bar on and records it for the sparkline. At the
+/// demo's 100 ms tick, a step of 0.005 fills the bar once every 20 s.
+pub fn tickShowcaseTab(state: *State) void {
+    state.progress_fraction = @mod(state.progress_fraction + 0.005, 1.0);
+    // Shift the history left by one and append the latest sample on
+    // the right. Demo simplification; see the field's doc.
+    std.mem.copyForwards(
+        f32,
+        state.progress_history[0 .. state.progress_history.len - 1],
+        state.progress_history[1..],
+    );
+    state.progress_history[state.progress_history.len - 1] = state.progress_fraction;
+}
+
 /// Formats a fraction in [0,1] as a whole percentage. The caller
 /// passes a buffer on the state, because the screen reads the text
 /// after this returns.
