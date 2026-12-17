@@ -49,12 +49,11 @@ const vaxis = @import("vaxis");
 const zest = @import("zest");
 const layout = @import("layout.zig");
 const data = @import("data.zig");
-
-// The options pane's controls, in the order j/k steps through them.
-const FormControl = enum { sound, fog, difficulty, turn_timer };
-
-// The orders pane's controls, in the order j/k steps through them.
-const OrderControl = enum { stance, weather, end_turn };
+const panes = @import("panes.zig");
+const State = @import("state.zig").State;
+const FormControl = @import("state.zig").FormControl;
+const OrderControl = @import("state.zig").OrderControl;
+const toast = @import("state.zig").toast;
 
 // Keys of the orders pane. A keymap of its own, so its footer hint
 // comes from the same table as its dispatch, as the global one does.
@@ -182,169 +181,6 @@ fn formatProcessRows(state: *State) []const []const []const u8 {
     return state.process_rows[0..data.processes.len];
 }
 
-/// Shared table chrome the demo's two tables both consume — a
-/// banded header (color_3 on color_8), a plain body row on
-/// terminal-default bg, and a subtle zebra stripe on odd rows
-/// (elevated color_0 surface). Selection highlight comes from
-/// `zest.mocha_widget`, so the focused-row visual matches
-/// whatever the sidebar list is doing at the same time. Only
-/// `.columns` and per-instance state (`selected`, `scroll_offset`)
-/// vary between the two call sites.
-fn mochaTableChrome(columns: []const zest.TableColumn(zest.Color)) zest.Table(zest.Color) {
-    return .{
-        .columns        = columns,
-        .header_style   = .{ .fg = .color_3, .bg = .color_8, .text = .{ .bold = true } },
-        .cell_style     = .{ .fg = .color_7 },
-        .alt_cell_style = .{ .fg = .color_7, .bg = .color_0 },
-        .widget_theme   = zest.mocha_widget,
-    };
-}
-
-// --- State -------------------------------------------------------------------
-
-const State = struct {
-    focus:             layout.ShowcaseFocus,
-    files_list:        zest.DefaultList,
-    color_scheme:      vaxis.Color.Scheme,
-    /// Advanced by .tick events; wraps at 1.0 — drives the progress widget.
-    progress_fraction: f32,
-    /// Stepped to the next frame on every .tick; renders in the footer.
-    spinner:           zest.Spinner(zest.Color),
-    /// Ring of recent progress_fraction samples — drives the log-pane
-    /// sparkline. New samples shift in from the right on every .tick. The
-    /// O(N) shift is a demo simplification for clarity; production code
-    /// should use a ring buffer with a write index.
-    progress_history:  [80]f32,
-    /// True when NO_COLOR is set in the environment at startup. Drives
-    /// the draw-time theme selection.
-    no_color:          bool,
-    /// Per-frame buffer backing the progress bar's overlaid label. Lives
-    /// on State because the formatted slice has to outlive the frame
-    /// (vaxis reads graphemes at render time). Written from draw() each
-    /// frame; safe because App.run calls draw synchronously between
-    /// events and no second writer exists in the demo's threading model.
-    progress_text_buf: [8]u8,
-    /// Same constraints as progress_text_buf — overwritten every frame.
-    gauge_text_buf:    [8]u8,
-    /// Backing buffers for the showcase gallery's per-bar labels.
-    /// Same lifetime rules as the other text buffers.
-    showcase_label_bufs: [3][8]u8,
-    /// Display-only Table for the showcase gallery. Carries its own
-    /// selection state so the focused-row highlight stays consistent
-    /// across frames; the demo doesn't currently route keys to it,
-    /// so the selection is a static demonstration.
-    showcase_table:      zest.Table(zest.Color),
-    /// Free-running tick count used for showcase spinners. Driving them
-    /// off `spinner.frame_index` would tie them to the footer braille
-    /// spinner's 10-frame modulo and rotate the 4-frame sets at 2.5 Hz
-    /// (uncomfortably fast). A separate u32 counter divided by 4 gives
-    /// ~0.6 Hz rotations — comfortable to look at — while the footer
-    /// keeps its full ~1 Hz braille smoothness.
-    tick_counter:      u32,
-    /// Top-level tab strip switching between the showcase and the
-    /// dashboard views. `handleKey` advances on h/l or ←/→.
-    tab:               zest.Tab(zest.Color),
-    /// Focus state for the dashboard tab — separate from the
-    /// showcase tab's focus so each tab keeps its own selection /
-    /// active-domain across switches.
-    dashboard_focus:   layout.DashboardFocus,
-    /// Process table for the dashboard tab. Same selection +
-    /// scroll model as the sidebar list; j/k routes here when the
-    /// dashboard tab is active.
-    dashboard_table:   zest.Table(zest.Color),
-    /// Per-row cell buffers backing the process table's formatted
-    /// numeric fields (PID, CPU%, MEM%). One buffer per row per
-    /// numeric column; `formatProcessRows` writes into these each
-    /// frame from `draw()`.
-    process_row_buf:    [data.processes.len][3][12]u8,
-    /// Slice-of-slices staging area — `formatProcessRows` fills
-    /// this with per-cell string slices pointing into
-    /// `process_row_buf`, then hands the outer slice to Table.draw.
-    process_row_slices: [data.processes.len][4][]const u8,
-    /// Outer row-pointer slice consumed by Table. Populated by
-    /// `formatProcessRows`.
-    process_rows:       [data.processes.len][]const []const u8,
-    /// Mock CPU and RAM fractions, walked by .tick.
-    cpu_fraction:      f32,
-    ram_fraction:      f32,
-    /// Mock network throughput history (right-edge anchored), shifted
-    /// one sample per tick.
-    net_history:       [80]f32,
-    /// Per-frame scratch buffers for the dashboard's gauge / sparkline
-    /// labels. Same draw-time-write lifetime as the showcase buffers.
-    cpu_label_buf:     [16]u8,
-    ram_label_buf:     [16]u8,
-    net_label_buf:     [32]u8,
-    /// Help popup overlaid on top of the active tab when open.
-    /// Toggled with `?`; Esc closes. The popup body renders a
-    /// keybinding cheatsheet inside `drawHelpPopup`.
-    help_popup:        zest.Popup(zest.Color),
-    /// Search popup for jumping the sidebar files list to a
-    /// matching entry. Opened with `/`; Enter jumps to the first
-    /// match and closes; Esc closes without changing selection.
-    /// Composes Popup + TextInput — the popup body renders the
-    /// text input on its top inner row.
-    search_popup:      zest.Popup(zest.Color),
-    search_input:      zest.TextInput(zest.Color, 64),
-    /// Screen region the active tab's content was last drawn into.
-    /// Mouse handlers pass it to `Layout.paneAt` to find the pane
-    /// under the pointer, since update has no window to ask.
-    content_area:      zest.HitArea,
-    /// Focus state for the log tab.
-    log_focus:         layout.LogFocus,
-    /// Event log text, newline-terminated lines in
-    /// `log_buf[0..log_len]`. Appended to by `.tick`; see
-    /// `appendLog` for how it stays bounded.
-    log_buf:           [data.log_capacity]u8,
-    log_len:           usize,
-    /// Scroll / wrap / follow state for the log tab's TextView.
-    log_view:          zest.TextView(zest.Color),
-    /// Draw-time scratch for the log status strip. Same lifetime
-    /// rules as the other label buffers.
-    log_status_buf:    [64]u8,
-    /// Colour ranges for the log, rebuilt from the text on every
-    /// draw. Rebuilding is cheaper to get right than keeping stored
-    /// ranges in step with lines dropped from the front of the log.
-    log_spans:         [data.log_span_capacity]zest.TextView(zest.Color).Span,
-    /// Source of timestamps for toast expiry.
-    io:                std.Io,
-    /// Focus state for the forms tab.
-    forms_focus:       layout.FormsFocus,
-    /// Which control in the options pane keys act on.
-    form_control:      FormControl,
-    sound:             zest.Checkbox(zest.Color),
-    fog:               zest.Checkbox(zest.Color),
-    difficulty:        zest.Slider(zest.Color),
-    turn_timer:        zest.Slider(zest.Color),
-    /// Draw-time scratch for the two slider readouts.
-    slider_value_bufs: [2][16]u8,
-    notes:             zest.TextArea(zest.Color, data.notes_capacity),
-    /// Focus state for the campaign tab.
-    campaign_focus:    layout.CampaignFocus,
-    /// Which control in the orders pane keys act on.
-    order_control:     OrderControl,
-    forces:            zest.Tree(zest.Color, data.forces_nodes.len),
-    stance:            zest.RadioGroup(zest.Color, data.Stance),
-    weather:           zest.Select(zest.Color, data.Weather),
-    end_turn_button:   zest.Button(zest.Color),
-    end_turn_confirm:  zest.Confirm(zest.Color, data.EndTurn),
-    turn:              u16,
-    standing:          std.EnumArray(data.Front, f32),
-    /// Draw-time scratch for each front's readout.
-    standing_bufs:     [@typeInfo(data.Front).@"enum".fields.len][8]u8,
-    /// Draw-time scratch for the chart's heading and the dialog's
-    /// question. Separate because screen cells point into the text
-    /// until the frame is rendered, so one buffer cannot serve two
-    /// strings in the same frame.
-    fronts_title_buf:  [48]u8,
-    question_buf:      [96]u8,
-    palette:           zest.CommandPalette(zest.Color, data.palette_entries.len),
-    toasts:            zest.Toast(zest.Color, 4),
-    /// What Tab cycles while a modal is open: a single slot, so the
-    /// panes behind the modal keep their focus.
-    modal_focus:       zest.FocusStack,
-};
-
 fn activeFocus(state: *State) *zest.FocusStack {
     // While a popup, menu or dialog is open, Tab must not move focus
     // between the panes hidden behind it. A one-slot stack gives Tab
@@ -376,10 +212,6 @@ fn formsActiveFocus(state: *State) *zest.FocusStack {
 
 fn campaignActiveFocus(state: *State) *zest.FocusStack {
     return zest.Layout.focusStateActiveFocus(layout.campaign_layout, &state.campaign_focus);
-}
-
-fn toast(state: *State, kind: zest.ToastKind, text: []const u8) void {
-    state.toasts.show(kind, text, std.Io.Timestamp.now(state.io, .awake));
 }
 
 /// Append `line` plus a newline to the event log. When the buffer
@@ -491,17 +323,6 @@ fn fmtPctLabel(buf: []u8, prefix: []const u8, fraction: f32) []const u8 {
 
 // --- Widget instances --------------------------------------------------------
 
-// Shared focus-aware style pairs. Each focusable bordered pane uses the
-// same border and label styling, declared once.
-const border_styles = zest.ByFocus(zest.DefaultStyle){
-    .focused   = .{ .fg = .color_4 },
-    .unfocused = .{ .fg = .color_8 },
-};
-const label_styles = zest.ByFocus(zest.DefaultStyle){
-    .focused   = .{ .fg = .color_4, .text = .{ .bold = true } },
-    .unfocused = .{},
-};
-
 const progress_bar = zest.ProgressBar(zest.Color){
     .filled_style = .{ .fg = .color_2 }, // green
 };
@@ -587,7 +408,7 @@ fn drawShowcase(
     state: *State,
 ) void {
     const inner = win.child(.{
-        .border = .{ .where = .all, .style = theme.resolve(border_styles.pick(focused)) },
+        .border = .{ .where = .all, .style = theme.resolve(panes.border_styles.pick(focused)) },
     });
     if (inner.height == 0) return;
 
@@ -853,10 +674,10 @@ fn drawShowcase(
 
 fn drawSidebarPane(panel: zest.Panel, label: []const u8, theme: zest.DefaultTheme) vaxis.Window {
     const inner = panel.win.child(.{
-        .border = .{ .where = .all, .style = theme.resolve(border_styles.pick(panel.focused)) },
+        .border = .{ .where = .all, .style = theme.resolve(panes.border_styles.pick(panel.focused)) },
     });
     if (inner.height > 0) {
-        zest.Text.draw(inner, label, label_styles.pick(panel.focused), theme, .{});
+        zest.Text.draw(inner, label, panes.label_styles.pick(panel.focused), theme, .{});
     }
     return inner;
 }
@@ -1045,7 +866,7 @@ fn drawLogTab(state: *State, content_win: vaxis.Window, theme: zest.DefaultTheme
         &state.log_focus);
 
     const inner = p.events.win.child(.{
-        .border = .{ .where = .all, .style = theme.resolve(border_styles.pick(p.events.focused)) },
+        .border = .{ .where = .all, .style = theme.resolve(panes.border_styles.pick(p.events.focused)) },
     });
     const log_text = state.log_buf[0..state.log_len];
     state.log_view.drawStyled(inner, log_text, logSpans(state, log_text), theme);
@@ -1098,17 +919,17 @@ fn drawCampaignTab(state: *State, content_win: vaxis.Window, theme: zest.Default
         &state.campaign_focus);
 
     const forces = p.forces.win.child(.{
-        .border = .{ .where = .all, .style = theme.resolve(border_styles.pick(p.forces.focused)) },
+        .border = .{ .where = .all, .style = theme.resolve(panes.border_styles.pick(p.forces.focused)) },
     });
     state.forces.draw(forces.child(.{ .x_off = 1, .width = forces.width -| 1 }), &data.forces_nodes, p.forces.focused, theme);
 
     const orders = p.orders.win.child(.{
-        .border = .{ .where = .all, .style = theme.resolve(border_styles.pick(p.orders.focused)) },
+        .border = .{ .where = .all, .style = theme.resolve(panes.border_styles.pick(p.orders.focused)) },
     });
     drawOrders(state, orders, p.orders.focused, theme);
 
     const fronts = p.fronts.win.child(.{
-        .border = .{ .where = .all, .style = theme.resolve(border_styles.pick(false)) },
+        .border = .{ .where = .all, .style = theme.resolve(panes.border_styles.pick(false)) },
     });
     drawFronts(state, fronts, theme);
 
@@ -1123,19 +944,19 @@ fn drawOrders(state: *State, win: vaxis.Window, focused: bool, theme: zest.Defau
     if (win.height < 7) return;
     const active = state.order_control;
     const heading = zest.DefaultStyle{ .fg = .color_8 };
-    zest.Text.draw(formRow(win, 0), "data.Stance", heading, theme, .{});
-    state.stance.draw(formRow(win, 1), focused and active == .stance, theme);
-    zest.Text.draw(formRow(win, 3), "data.Weather", heading, theme, .{});
-    const field = formRow(win, 4);
+    zest.Text.draw(panes.formRow(win, 0), "data.Stance", heading, theme, .{});
+    state.stance.draw(panes.formRow(win, 1), focused and active == .stance, theme);
+    zest.Text.draw(panes.formRow(win, 3), "data.Weather", heading, theme, .{});
+    const field = panes.formRow(win, 4);
     const Field = @TypeOf(state.weather);
     state.weather.draw(field.child(.{ .width = Field.natural_width }), focused and active == .weather, theme);
-    state.end_turn_button.draw(formRow(win, 6), "End turn", focused and active == .end_turn, theme);
+    state.end_turn_button.draw(panes.formRow(win, 6), "End turn", focused and active == .end_turn, theme);
 }
 
 fn drawFronts(state: *State, win: vaxis.Window, theme: zest.DefaultTheme) void {
     if (win.height < 3) return;
     const title = std.fmt.bufPrint(&state.fronts_title_buf, "Standing after turn {d}", .{state.turn}) catch "Standing";
-    zest.Text.draw(formRow(win, 0), title, zest.DefaultStyle{ .fg = .color_7, .text = .{ .bold = true } }, theme, .{});
+    zest.Text.draw(panes.formRow(win, 0), title, zest.DefaultStyle{ .fg = .color_7, .text = .{ .bold = true } }, theme, .{});
 
     const Chart = zest.BarChart(zest.Color);
     var bars = Chart.barsOf(data.Front, state.standing);
@@ -1171,12 +992,12 @@ fn drawFormsTab(state: *State, content_win: vaxis.Window, theme: zest.DefaultThe
         &state.forms_focus);
 
     const options = p.options.win.child(.{
-        .border = .{ .where = .all, .style = theme.resolve(border_styles.pick(p.options.focused)) },
+        .border = .{ .where = .all, .style = theme.resolve(panes.border_styles.pick(p.options.focused)) },
     });
     drawFormOptions(state, options, p.options.focused, theme);
 
     const notes = p.notes.win.child(.{
-        .border = .{ .where = .all, .style = theme.resolve(border_styles.pick(p.notes.focused)) },
+        .border = .{ .where = .all, .style = theme.resolve(panes.border_styles.pick(p.notes.focused)) },
     });
     state.notes.draw(notes, p.notes.focused, theme);
 
@@ -1187,26 +1008,20 @@ fn drawFormsTab(state: *State, content_win: vaxis.Window, theme: zest.DefaultThe
     zest.Text.draw(p.forms_status.win, hint, zest.DefaultStyle{ .fg = .color_8 }, theme, .{});
 }
 
-/// One inset row of the options pane, so controls do not sit flush
-/// against the border.
-fn formRow(win: vaxis.Window, y: u16) vaxis.Window {
-    return win.child(.{ .x_off = 1, .y_off = y, .width = win.width -| 2, .height = 1 });
-}
-
 fn drawFormOptions(state: *State, win: vaxis.Window, focused: bool, theme: zest.DefaultTheme) void {
     if (win.height < 5) return;
     const active = state.form_control;
-    state.sound.draw(formRow(win, 0), "Sound effects", focused and active == .sound, theme);
-    state.fog.draw(formRow(win, 1), "Fog of war", focused and active == .fog, theme);
+    state.sound.draw(panes.formRow(win, 0), "Sound effects", focused and active == .sound, theme);
+    state.fog.draw(panes.formRow(win, 1), "Fog of war", focused and active == .fog, theme);
 
     const difficulty = std.fmt.bufPrint(&state.slider_value_bufs[0], "{d} of 5", .{state.difficulty.value}) catch "";
-    drawFormSlider(&state.difficulty, formRow(win, 3), "Difficulty", difficulty, focused and active == .difficulty, theme);
+    drawFormSlider(&state.difficulty, panes.formRow(win, 3), "Difficulty", difficulty, focused and active == .difficulty, theme);
 
     const timer = if (state.turn_timer.value == 0)
         "off"
     else
         std.fmt.bufPrint(&state.slider_value_bufs[1], "{d} s", .{state.turn_timer.value}) catch "";
-    drawFormSlider(&state.turn_timer, formRow(win, 4), "Turn timer", timer, focused and active == .turn_timer, theme);
+    drawFormSlider(&state.turn_timer, panes.formRow(win, 4), "Turn timer", timer, focused and active == .turn_timer, theme);
 }
 
 /// A slider between a fixed-width label and its readout, so the
@@ -1522,7 +1337,7 @@ fn mouseFormsTab(state: *State, mouse: vaxis.Mouse) zest.UpdateResult {
     // after it leaves the track.
     if (state.difficulty.handleMouse(mouse)) return selectFormControl(state, .difficulty);
     if (state.turn_timer.handleMouse(mouse)) return selectFormControl(state, .turn_timer);
-    const focused = focusClickedPane(layout.forms_layout, &state.forms_focus, state.content_area, mouse);
+    const focused = panes.focusClickedPane(layout.forms_layout, &state.forms_focus, state.content_area, mouse);
     if (state.sound.handleMouse(mouse)) {
         announceCheckbox(state, .sound);
         return selectFormControl(state, .sound);
@@ -1599,7 +1414,7 @@ fn mouseCampaignTab(state: *State, mouse: vaxis.Mouse) zest.UpdateResult {
         if (mouse.type == .motion) return .idle;
         return weatherResult(state, state.weather.handleMouse(mouse)) orelse .idle;
     }
-    const focused = focusClickedPane(layout.campaign_layout, &state.campaign_focus, state.content_area, mouse);
+    const focused = panes.focusClickedPane(layout.campaign_layout, &state.campaign_focus, state.content_area, mouse);
     if (state.forces.handleMouse(mouse, &data.forces_nodes)) return .redraw;
     if (state.stance.handleMouse(mouse)) {
         announceStance(state);
@@ -1687,35 +1502,21 @@ fn updateDashboardTab(state: *State, key: vaxis.Key) zest.UpdateResult {
     }
 }
 
-/// Left presses focus the pane under the pointer. Shared by every
-/// tab's mouse handler; returns whether focus moved so the caller
-/// can fold it into its redraw decision.
-fn focusClickedPane(
-    comptime tab_layout: type,
-    focus: *zest.Layout.FocusStateType(tab_layout),
-    area: zest.HitArea,
-    mouse: vaxis.Mouse,
-) bool {
-    if (mouse.button != .left or mouse.type != .press) return false;
-    const pane = zest.Layout.paneAt(tab_layout, area, mouse) orelse return false;
-    return zest.Layout.focusStateFocusPane(tab_layout, focus, pane);
-}
-
 fn mouseShowcaseTab(state: *State, mouse: vaxis.Mouse) zest.UpdateResult {
-    const focused = focusClickedPane(layout.showcase_layout, &state.focus, state.content_area, mouse);
+    const focused = panes.focusClickedPane(layout.showcase_layout, &state.focus, state.content_area, mouse);
     const list_hit = state.files_list.handleMouse(mouse, data.files_items.len);
     const table_hit = state.showcase_table.handleMouse(mouse, data.showcase_table_rows.len);
     return if (focused or list_hit or table_hit) .redraw else .idle;
 }
 
 fn mouseDashboardTab(state: *State, mouse: vaxis.Mouse) zest.UpdateResult {
-    const focused = focusClickedPane(layout.dashboard_layout, &state.dashboard_focus, state.content_area, mouse);
+    const focused = panes.focusClickedPane(layout.dashboard_layout, &state.dashboard_focus, state.content_area, mouse);
     const table_hit = state.dashboard_table.handleMouse(mouse, data.processes.len);
     return if (focused or table_hit) .redraw else .idle;
 }
 
 fn mouseLogTab(state: *State, mouse: vaxis.Mouse) zest.UpdateResult {
-    const focused = focusClickedPane(layout.log_layout, &state.log_focus, state.content_area, mouse);
+    const focused = panes.focusClickedPane(layout.log_layout, &state.log_focus, state.content_area, mouse);
     const scrolled = state.log_view.handleMouse(mouse);
     return if (focused or scrolled) .redraw else .idle;
 }
@@ -1786,7 +1587,7 @@ pub fn main(init: std.process.Init) !void {
         .gauge_text_buf    = undefined,
         .showcase_label_bufs = undefined,
         .showcase_table      = blk: {
-            var t = mochaTableChrome(&showcase_table_columns);
+            var t = panes.mochaTableChrome(&showcase_table_columns);
             t.selected = 1;
             break :blk t;
         },
@@ -1797,7 +1598,7 @@ pub fn main(init: std.process.Init) !void {
             .inactive_style = .{ .fg = .color_8 },
         },
         .dashboard_focus   = zest.Layout.focusStateInit(layout.dashboard_layout),
-        .dashboard_table    = mochaTableChrome(&process_columns),
+        .dashboard_table    = panes.mochaTableChrome(&process_columns),
         .process_row_buf    = undefined,
         .process_row_slices = undefined,
         .process_rows       = undefined,
