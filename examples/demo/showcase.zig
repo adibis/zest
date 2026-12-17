@@ -114,8 +114,8 @@ fn drawSidebarPane(panel: zest.Panel, label: []const u8, theme: zest.DefaultThem
 
 /// Widget gallery — each library widget rendered in several
 /// configurations on the terminal's default background so the
-/// colours of the widgets themselves carry the visual. Sections
-/// short-circuit on `inner.height` so a small terminal degrades
+/// colours of the widgets themselves carry the visual. Each section
+/// stops when it runs out of rows, so a small terminal degrades
 /// gracefully — top sections show, lower ones clip.
 fn drawShowcase(
     win: vaxis.Window,
@@ -250,9 +250,9 @@ fn drawShowcase(
 
     // --- Spinner(C) ------------------------------------------------------
     //
-    // 2x4 grid of all eight built-in frame sets, all sharing
-    // state.spinner.frame_index (mod each set's length) so the grid
-    // animates in lockstep with the footer spinner.
+    // 2x4 grid of all eight built-in frame sets, all stepped from
+    // the tick count at a quarter speed, so the short sets turn
+    // slowly enough to follow.
     if (row >= inner.height) return;
     header.write(inner, theme, row, "Spinner(C)", .color_3,
         "8 built-in frame sets, advance once per tick");
@@ -302,7 +302,7 @@ fn drawShowcase(
         "9-level data viz, right-edge anchored");
     row += 1;
 
-    // Synthetic sine wave + live progress_history.
+    // A synthetic sine wave, then the live progress history.
     if (row < inner.height) {
         var sine: [80]f32 = undefined;
         for (&sine, 0..) |*v, i| {
@@ -429,15 +429,13 @@ pub fn mouseShowcaseTab(state: *State, mouse: vaxis.Mouse) zest.UpdateResult {
     return if (focused or list_hit or table_hit) .redraw else .idle;
 }
 
-/// Format a fraction in [0,1] as "{N}%" into `buf`. Returns the formatted
-/// slice; the buffer's contents stay stable for the slice's lifetime, so
-/// callers pass a State-owned buffer for frame-spanning use.
+/// Formats a fraction in [0,1] as a whole percentage. The caller
+/// passes a buffer on the state, because the screen reads the text
+/// after this returns.
 ///
-/// NaN is coerced to zero before the clamp — `std.math.clamp` propagates
-/// NaN through IEEE 754 and `@intFromFloat(NaN)` is illegal behavior
-/// (UB in ReleaseFast, panic in ReleaseSafe). The same guard the widget
-/// layer uses in `subcell.Discretise.measure` applies to demo code that
-/// crosses the `f32 → int` boundary.
+/// NaN reads as zero: clamping lets NaN through, and converting NaN
+/// to an integer is illegal behaviour (undefined in release-fast
+/// builds, a panic in safe ones). The widgets guard the same way.
 fn fmtPct(buf: []u8, fraction: f32) []const u8 {
     const safe = if (std.math.isNan(fraction)) 0.0 else fraction;
     const pct: u32 = @intFromFloat(std.math.clamp(safe, 0.0, 1.0) * 100.0);

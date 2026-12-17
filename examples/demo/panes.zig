@@ -18,14 +18,11 @@ pub const label_styles = zest.ByFocus(zest.DefaultStyle){
     .unfocused = .{},
 };
 
-/// Shared table chrome the demo's two tables both consume — a
-/// banded header (color_3 on color_8), a plain body row on
-/// terminal-default bg, and a subtle zebra stripe on odd rows
-/// (elevated color_0 surface). Selection highlight comes from
-/// `zest.mocha_widget`, so the focused-row visual matches
-/// whatever the sidebar list is doing at the same time. Only
-/// `.columns` and per-instance state (`selected`, `scroll_offset`)
-/// vary between the two call sites.
+/// The look both of the demo's tables share: a banded header, plain
+/// rows on the terminal's own background, and a faint stripe on
+/// every other row. The selection highlight is the one the sidebar
+/// list uses, so a focused row looks the same in any widget. Only
+/// the columns, and each table's own selection, differ.
 pub fn mochaTableChrome(columns: []const zest.TableColumn(zest.Color)) zest.Table(zest.Color) {
     return .{
         .columns        = columns,

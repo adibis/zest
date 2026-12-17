@@ -23,25 +23,24 @@ pub const State = struct {
     focus:             layout.ShowcaseFocus,
     files_list:        zest.DefaultList,
     color_scheme:      vaxis.Color.Scheme,
-    /// Advanced by .tick events; wraps at 1.0 — drives the progress widget.
+    /// Advanced by every tick; wraps at 1.0 — drives the progress widget.
     progress_fraction: f32,
-    /// Stepped to the next frame on every .tick; renders in the footer.
+    /// Stepped to the next frame on every tick; renders in the footer.
     spinner:           zest.Spinner(zest.Color),
-    /// Ring of recent progress_fraction samples — drives the log-pane
-    /// sparkline. New samples shift in from the right on every .tick. The
-    /// O(N) shift is a demo simplification for clarity; production code
-    /// should use a ring buffer with a write index.
+    /// Recent progress samples, drawn by the bottom strip's
+    /// sparkline. New samples shift in from the right on every tick.
+    /// Shifting the whole array is a demo simplification for clarity;
+    /// production code would use a ring buffer with a write index.
     progress_history:  [80]f32,
     /// True when NO_COLOR is set in the environment at startup. Drives
     /// the draw-time theme selection.
     no_color:          bool,
-    /// Per-frame buffer backing the progress bar's overlaid label. Lives
-    /// on State because the formatted slice has to outlive the frame
-    /// (vaxis reads graphemes at render time). Written from draw() each
-    /// frame; safe because App.run calls draw synchronously between
-    /// events and no second writer exists in the demo's threading model.
+    /// Per-frame buffer backing the progress bar's overlaid label. Kept
+    /// here because the screen reads the text at render time, after
+    /// the drawing code has returned. Rewritten on every draw; safe
+    /// because drawing happens on the one thread, between events.
     progress_text_buf: [8]u8,
-    /// Same constraints as progress_text_buf — overwritten every frame.
+    /// Same constraints as the progress label — overwritten every frame.
     gauge_text_buf:    [8]u8,
     /// Backing buffers for the showcase gallery's per-bar labels.
     /// Same lifetime rules as the other text buffers.
@@ -51,15 +50,15 @@ pub const State = struct {
     /// across frames; the demo doesn't currently route keys to it,
     /// so the selection is a static demonstration.
     showcase_table:      zest.Table(zest.Color),
-    /// Free-running tick count used for showcase spinners. Driving them
-    /// off `spinner.frame_index` would tie them to the footer braille
-    /// spinner's 10-frame modulo and rotate the 4-frame sets at 2.5 Hz
-    /// (uncomfortably fast). A separate u32 counter divided by 4 gives
+    /// Free-running tick count used for the showcase spinners. Driving
+    /// them from the footer spinner's frame would tie them to its
+    /// 10-frame cycle and rotate the 4-frame sets at 2.5 Hz
+    /// (uncomfortably fast). A separate count divided by 4 gives
     /// ~0.6 Hz rotations — comfortable to look at — while the footer
     /// keeps its full ~1 Hz braille smoothness.
     tick_counter:      u32,
-    /// Top-level tab strip switching between the showcase and the
-    /// dashboard views. `handleKey` advances on h/l or ←/→.
+    /// Top-level tab strip switching between the demo's views. It
+    /// moves on h/l or ←/→.
     tab:               zest.Tab(zest.Color),
     /// Focus state for the dashboard tab — separate from the
     /// showcase tab's focus so each tab keeps its own selection /
@@ -71,17 +70,14 @@ pub const State = struct {
     dashboard_table:   zest.Table(zest.Color),
     /// Per-row cell buffers backing the process table's formatted
     /// numeric fields (PID, CPU%, MEM%). One buffer per row per
-    /// numeric column; `formatProcessRows` writes into these each
-    /// frame from `draw()`.
+    /// numeric column, rewritten on every draw.
     process_row_buf:    [data.processes.len][3][12]u8,
-    /// Slice-of-slices staging area — `formatProcessRows` fills
-    /// this with per-cell string slices pointing into
-    /// `process_row_buf`, then hands the outer slice to Table.draw.
+    /// Each row's cells as text, pointing into the buffers above;
+    /// the table draws from these.
     process_row_slices: [data.processes.len][4][]const u8,
-    /// Outer row-pointer slice consumed by Table. Populated by
-    /// `formatProcessRows`.
+    /// The rows themselves, in the shape the table takes.
     process_rows:       [data.processes.len][]const []const u8,
-    /// Mock CPU and RAM fractions, walked by .tick.
+    /// Mock CPU and RAM fractions, walked by the tick.
     cpu_fraction:      f32,
     ram_fraction:      f32,
     /// Mock network throughput history (right-edge anchored), shifted
@@ -94,7 +90,7 @@ pub const State = struct {
     net_label_buf:     [32]u8,
     /// Help popup overlaid on top of the active tab when open.
     /// Toggled with `?`; Esc closes. The popup body renders a
-    /// keybinding cheatsheet inside `drawHelpPopup`.
+    /// cheatsheet of every key the demo responds to.
     help_popup:        zest.Popup(zest.Color),
     /// Search popup for jumping the sidebar files list to a
     /// matching entry. Opened with `/`; Enter jumps to the first
@@ -104,14 +100,14 @@ pub const State = struct {
     search_popup:      zest.Popup(zest.Color),
     search_input:      zest.TextInput(zest.Color, 64),
     /// Screen region the active tab's content was last drawn into.
-    /// Mouse handlers pass it to `Layout.paneAt` to find the pane
-    /// under the pointer, since update has no window to ask.
+    /// Mouse handlers use it to find the pane under the pointer,
+    /// since an update has no window to ask.
     content_area:      zest.HitArea,
     /// Focus state for the log tab.
     log_focus:         layout.LogFocus,
-    /// Event log text, newline-terminated lines in
-    /// `log_buf[0..log_len]`. Appended to by `.tick`; see
-    /// `appendLog` for how it stays bounded.
+    /// Event log text, as newline-terminated lines up to the length
+    /// below. The tick appends to it; the log tab drops the oldest
+    /// lines when it fills, so it stays bounded.
     log_buf:           [data.log_capacity]u8,
     log_len:           usize,
     /// Scroll / wrap / follow state for the log tab's TextView.

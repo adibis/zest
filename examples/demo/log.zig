@@ -88,7 +88,7 @@ pub fn mouseLogTab(state: *State, mouse: vaxis.Mouse) zest.UpdateResult {
     return if (focused or scrolled) .redraw else .idle;
 }
 
-/// Append `line` plus a newline to the event log. When the buffer
+/// Appends a line to the event log. When the buffer
 /// is full, whole lines are dropped from the front until the new
 /// line fits, so the log always starts on a line boundary.
 ///

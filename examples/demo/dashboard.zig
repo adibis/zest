@@ -96,14 +96,14 @@ fn drawDashboardNetwork(state: *State, win: vaxis.Window, theme: zest.DefaultThe
     }
 }
 
-/// Flatten `processes` into the `[]const []const []const u8` shape
-/// `Table.draw` consumes. Cells are formatted into buffers on
-/// `state.process_row_buf` so the returned slices outlive the
-/// frame — same lifetime contract fmtPct's scratch buffer honours.
+/// Turns the typed process snapshot into rows of text cells for the
+/// table. The numbers are formatted into buffers on the state, not
+/// the stack, because the screen keeps pointing at the text until the
+/// frame is rendered, after this returns.
 ///
-/// Written from `draw()` each frame; safe because App.run calls
-/// draw synchronously between events and no second writer exists
-/// in the demo's threading model.
+/// Rewritten on every draw. That is safe because drawing happens on
+/// the one thread, between events, so nothing else writes the
+/// buffers while the screen reads them.
 fn formatProcessRows(state: *State) []const []const []const u8 {
     for (data.processes, 0..) |proc, i| {
         const buf = &state.process_row_buf[i];

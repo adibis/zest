@@ -157,26 +157,21 @@ fn anyModalOpen(state: *State) bool {
         state.help_popup.is_open or campaign.campaignModalOpen(state);
 }
 
-/// Set the active focus domain to the sidebar and select the
-/// named pane inside it. One helper keeps caller sites from
-/// reaching into `state.focus`'s internals directly — the search
-/// popup and the numeric-shortcut handler both jump into the
-/// sidebar's files/branches/commits/stash panes and shouldn't
-/// need to know the two-line dance.
+/// Moves focus to the sidebar and onto one of its panes, as the
+/// search popup does when it jumps to a file.
 ///
-/// `pane` is `anytype` because the pane enum is a private local
-/// inside `DomainFocusType(...)` and isn't reachable by name from
-/// here; the `sidebar.set()` call still type-checks the argument.
+/// The pane is taken without a named type because the layout's pane
+/// enum is generated inside the focus state and has no name to write
+/// here; setting it still checks the value.
 fn focusSidebarPane(state: *State, pane: anytype) void {
     state.focus.active_domain = .sidebar;
     state.focus.sidebar.set(pane);
 }
 
-/// ASCII-fold substring search: returns the index of the first
-/// occurrence of `needle` in `haystack` under ASCII case folding,
-/// or null when there's no match. Empty needle matches at index 0.
+/// Where the query first appears in the text, ignoring ASCII case,
+/// or null when it does not; an empty query matches at the start.
 ///
-/// ASCII-only by design — matches the TextInput widget's own
+/// ASCII-only by design — matches the text input's own
 /// contract, so the search box and the widget agree on what
 /// "case-insensitive" means. A unicode-aware search would need a
 /// proper case-fold (locale-dependent Turkish I, ß → SS, etc.).
@@ -230,8 +225,7 @@ fn draw(state: *State, win: vaxis.Window) void {
     // Tab strip
     state.tab.draw(tabs_win, theme);
 
-    // Active tab content — dispatch through the `tabs` table so
-    // adding a tab is one entry, not three edits.
+    // Active tab content, drawn by whichever tab the strip shows.
     state.content_area = zest.HitArea.of(content_win);
     tabs.values[state.tab.active].draw(state, content_win, theme);
 
@@ -247,8 +241,8 @@ fn draw(state: *State, win: vaxis.Window) void {
 
     // Popups overlay the active tab when open. Drawn last so
     // they sit above the tab content and the footer is still
-    // visible underneath. Update routing gates on `is_open` so
-    // only one popup is ever open at once — no ordering concern.
+    // visible underneath. Key routing lets only one popup open at
+    // a time, so their order here never matters.
     drawHelpPopup(state, win, theme);
     drawSearchPopup(state, win, theme);
     campaign.drawCampaignOverlays(state, win, theme);
@@ -291,9 +285,9 @@ fn drawHelpPopup(state: *State, win: vaxis.Window, theme: zest.DefaultTheme) voi
     const body_opt = state.help_popup.draw(win, theme);
     const body = body_opt orelse return;
     if (body.height == 0) return;
-    // Body sits on color_0 (matches the popup's body_style); every
-    // text segment carries this bg so the resolved cells don't
-    // punch through to terminal-default and break the surface.
+    // The body has its own raised background; every text segment
+    // carries it too, so the cells don't punch through to the
+    // terminal's default and break the surface.
     const body_bg: zest.Color = .color_0;
     const key_style:  zest.DefaultStyle = .{ .fg = .color_4, .bg = body_bg, .text = .{ .bold = true } };
     const desc_style: zest.DefaultStyle = .{ .fg = .color_7, .bg = body_bg };
@@ -377,10 +371,10 @@ fn update(state: *State, event: zest.Event, alloc: std.mem.Allocator) zest.Updat
                 return .redraw;
             }
 
-            // Help popup gets first refusal on every key. Esc-while-
-            // open closes it (handleKey returns true); other keys
-            // while open fall through to nothing — the popup is
-            // modal, so the tab content shouldn't see them.
+            // Help popup gets first refusal on every key. Esc while
+            // open closes it; other keys while open fall through to
+            // nothing — the popup is modal, so the tab content
+            // shouldn't see them.
             if (state.help_popup.handleKey(key)) return .redraw;
             if (state.help_popup.is_open) {
                 // Modal: swallow non-Esc keys.

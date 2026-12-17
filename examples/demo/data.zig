@@ -70,19 +70,17 @@ pub const showcase_table_rows = [_][]const []const u8{
     &.{ "Spinner(C)",     "8",  "frame sets"           },
 };
 
-// Mock peak network throughput (KB/s) the 0..1 fractions in
-// dashboard.net_history map onto. Adjust when swapping in real
-// measurements.
+// Mock peak network throughput in KB/s: the network history holds
+// fractions of it, so the readout can show a rate. Adjust when
+// swapping in real measurements.
 pub const net_peak_kbps: f32 = 200.0;
 
 // Mock process snapshot for the dashboard tab. Typed as a struct
-// so the individual field values are readable at their point of
-// definition — the string-slice-of-slices shape the Table widget
-// consumes at draw time is built via `formatProcessRows`.
+// so each value is readable where it is declared; the dashboard
+// formats it into the rows of text the table draws.
 //
-// Swap for a real /proc reader (Linux) or libproc poll (macOS)
-// when adapting; the flatten step then formats real numbers into
-// the same on-screen strings.
+// Swap for a real process reader when adapting; the formatting step
+// then turns real numbers into the same on-screen strings.
 pub const Process = struct {
     pid:     u32,
     name:    []const u8,
