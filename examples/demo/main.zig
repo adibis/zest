@@ -556,31 +556,7 @@ pub fn main(init: std.process.Init) !void {
         .content_area      = .{},
         .log               = log.initial_state,
         .io                = init.io,
-        .forms_focus       = zest.Layout.focusStateInit(layout.forms_layout),
-        .form_control      = .sound,
-        .sound             = forms.form_checkbox_chrome,
-        .fog               = forms.form_checkbox_chrome,
-        .difficulty        = blk: {
-            var sl = forms.form_slider_chrome;
-            sl.min = 1;
-            sl.max = 5;
-            sl.value = 3;
-            break :blk sl;
-        },
-        .turn_timer        = blk: {
-            var sl = forms.form_slider_chrome;
-            sl.min = 0;
-            sl.max = 120;
-            sl.step = 15;
-            sl.value = 45;
-            break :blk sl;
-        },
-        .slider_value_bufs = undefined,
-        .notes             = .{
-            .placeholder       = "Battle notes. Esc leaves the editor, Ctrl-S saves.",
-            .placeholder_style = .{ .fg = .color_8 },
-            .style             = .{ .fg = .color_7 },
-        },
+        .forms             = forms.initial_state,
         .modal_focus       = zest.FocusStack.init(zest.Focus.init(1)),
         .campaign_focus    = zest.Layout.focusStateInit(layout.campaign_layout),
         .order_control     = .stance,

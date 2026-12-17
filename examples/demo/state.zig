@@ -20,6 +20,20 @@ pub const FormControl = enum { sound, fog, difficulty, turn_timer };
 pub const OrderControl = enum { stance, weather, end_turn };
 
 pub const State = struct {
+    /// The Forms tab's own state.
+    pub const Forms = struct {
+        focus:             layout.FormsFocus,
+        /// Which control in the options pane keys act on.
+        control:           FormControl,
+        sound:             zest.Checkbox(zest.Color),
+        fog:               zest.Checkbox(zest.Color),
+        difficulty:        zest.Slider(zest.Color),
+        turn_timer:        zest.Slider(zest.Color),
+        /// Draw-time scratch for the two slider readouts.
+        slider_value_bufs: [2][16]u8 = undefined,
+        notes:             zest.TextArea(zest.Color, data.notes_capacity),
+    };
+
     /// The Log tab's own state.
     pub const Log = struct {
         focus:      layout.LogFocus,
@@ -127,17 +141,7 @@ pub const State = struct {
     log:               Log,
     /// Source of timestamps for toast expiry.
     io:                std.Io,
-    /// Focus state for the forms tab.
-    forms_focus:       layout.FormsFocus,
-    /// Which control in the options pane keys act on.
-    form_control:      FormControl,
-    sound:             zest.Checkbox(zest.Color),
-    fog:               zest.Checkbox(zest.Color),
-    difficulty:        zest.Slider(zest.Color),
-    turn_timer:        zest.Slider(zest.Color),
-    /// Draw-time scratch for the two slider readouts.
-    slider_value_bufs: [2][16]u8,
-    notes:             zest.TextArea(zest.Color, data.notes_capacity),
+    forms:             Forms,
     /// Focus state for the campaign tab.
     campaign_focus:    layout.CampaignFocus,
     /// Which control in the orders pane keys act on.
