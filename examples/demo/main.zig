@@ -157,8 +157,11 @@ const view_help = [_]zest.HelpRow{
     .{ .keys = "Esc",    .text = "Close this popup"                        },
 };
 
-fn activeFocus(state: *State) *zest.FocusStack {
-    // While a popup, menu or dialog is open, Tab must not move focus
+fn activeFocus(state: *State) ?*zest.FocusStack {
+    // The end-turn dialog moves between its buttons on Tab, so it
+    // needs the key itself rather than a focus for the frame to cycle.
+    if (state.campaign.end_turn_confirm.isOpen()) return null;
+    // While any other popup or menu is open, Tab must not move focus
     // between the panes hidden behind it. A one-slot stack gives Tab
     // nowhere to go.
     if (anyModalOpen(state)) return &state.modal_focus;

@@ -325,6 +325,8 @@ state.focus.sidebar.set(.commits);         // jump to named panel
 if (state.focus.sidebar.is(.files)) { ... } // check named panel focus
 ```
 
+The framework handles Tab and Shift-Tab before `update` sees them, cycling whatever stack `activeFocus` returns. A dialog that wants Tab for itself, such as a `Confirm` moving between its buttons, needs `activeFocus` to return `?*zest.FocusStack` and give null while the dialog is open; Tab then reaches `update` as an ordinary key.
+
 ### Event Loop
 
 `update` mutates state and signals whether a redraw is needed. It never renders — no window is passed, so rendering from `update` is impossible by construction. `draw` receives the root window and renders the current state; the framework calls it only when `update` returns `.redraw`.

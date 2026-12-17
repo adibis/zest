@@ -98,7 +98,10 @@ pub const App = struct {
     ///
     /// `activeFocus` returns the FocusStack that Tab/Shift-Tab should cycle.
     /// Called on every Tab event, so switching domains in `update` is reflected
-    /// immediately on the next Tab press — no stale pointer possible.
+    /// immediately on the next Tab press — no stale pointer possible. It may
+    /// instead return `?*FocusStack`, and null hands Tab and Shift-Tab to
+    /// `update` as ordinary keys: an open dialog whose buttons Tab moves
+    /// between needs this, since cycling the panes behind it would be wrong.
     ///
     /// `update` receives the event and a per-frame allocator. It must mutate
     /// state and return `.redraw`, `.idle`, or `.quit`. It must never render —
@@ -117,7 +120,7 @@ pub const App = struct {
     pub fn run(
         self: *App,
         ctx: anytype,
-        comptime activeFocus: fn (@TypeOf(ctx)) *FocusStack,
+        comptime activeFocus: anytype,
         comptime update: fn (@TypeOf(ctx), Event, std.mem.Allocator) UpdateResult,
         comptime draw: fn (@TypeOf(ctx), vaxis.Window) void,
         opts: RunOpts,
@@ -127,6 +130,7 @@ pub const App = struct {
         // those pointers would be invalidated whenever App is moved in memory.
         // Keeping loop as a local variable guarantees self.tty and self.vx
         // are already at their final address before loop captures them.
+        comptime checkActiveFocus(@TypeOf(ctx), @TypeOf(activeFocus));
         var loop: vaxis.Loop(Event) = .init(self.io, &self.tty, &self.vx);
         try loop.installResizeHandler();
         try loop.start();
@@ -223,9 +227,23 @@ fn tickWorker(
     }
 }
 
-/// Returns true and advances or retreats focus if event is Tab or Shift-Tab.
-/// Returns false and leaves focus untouched for all other events.
-fn tabConsumed(event: Event, focus: *FocusStack) bool {
+/// Taking the callback as `anytype` lets apps that never hand Tab over
+/// keep returning a plain pointer; this keeps the error for a wrong
+/// callback as readable as the fixed signature's was.
+fn checkActiveFocus(comptime Ctx: type, comptime F: type) void {
+    const info = @typeInfo(F);
+    const ok = info == .@"fn" and info.@"fn".params.len == 1 and
+        info.@"fn".params[0].type == Ctx and
+        (info.@"fn".return_type == *FocusStack or info.@"fn".return_type == ?*FocusStack);
+    if (!ok) @compileError("activeFocus must be fn (" ++ @typeName(Ctx) ++
+        ") *FocusStack or ?*FocusStack, got " ++ @typeName(F));
+}
+
+/// Returns true and advances or retreats focus if event is Tab or Shift-Tab
+/// and there is a focus to move. Returns false and leaves focus untouched
+/// for all other events, and for Tab when the app has taken it (null focus).
+fn tabConsumed(event: Event, maybe_focus: ?*FocusStack) bool {
+    const focus = maybe_focus orelse return false;
     if (event != .key_press) return false;
     const key = event.key_press;
     const is_tab       = key.matches(vaxis.Key.tab, .{});
@@ -250,6 +268,11 @@ test "tabConsumed: Tab advances focus and returns true" {
     const tab_key: Event = .{ .key_press = .{ .codepoint = vaxis.Key.tab } };
     try std.testing.expect(tabConsumed(tab_key, &fs));
     try std.testing.expectEqual(1, fs.top().active());
+}
+
+test "tabConsumed: Tab passes through when the app has taken it" {
+    const tab_key: Event = .{ .key_press = .{ .codepoint = vaxis.Key.tab } };
+    try std.testing.expect(!tabConsumed(tab_key, null));
 }
 
 test "tabConsumed: Shift-Tab retreats focus and returns true" {

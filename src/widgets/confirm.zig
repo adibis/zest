@@ -102,6 +102,10 @@ pub fn Confirm(comptime C: type, comptime Answer: type) type {
         /// Enter answers with the focused one, a shortcut letter
         /// answers directly and Escape dismisses. Everything else is
         /// swallowed while the dialog is open.
+        ///
+        /// The app loop cycles focus on Tab before the app sees the
+        /// key, so Tab arrives here only if the app's focus callback
+        /// returns null while the dialog is open.
         pub fn handleKey(self: *Self, key: vaxis.Key) Outcome(Answer) {
             if (!self.isOpen()) return .ignored;
             if (key.matches(vaxis.Key.escape, .{})) {
