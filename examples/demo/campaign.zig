@@ -66,9 +66,9 @@ fn drawOrders(state: *State, win: vaxis.Window, focused: bool, theme: zest.Defau
     if (win.height < 7) return;
     const active = state.order_control;
     const heading = zest.DefaultStyle{ .fg = .color_8 };
-    zest.Text.draw(panes.formRow(win, 0), "data.Stance", heading, theme, .{});
+    zest.Text.draw(panes.formRow(win, 0), "Stance", heading, theme, .{});
     state.stance.draw(panes.formRow(win, 1), focused and active == .stance, theme);
-    zest.Text.draw(panes.formRow(win, 3), "data.Weather", heading, theme, .{});
+    zest.Text.draw(panes.formRow(win, 3), "Weather", heading, theme, .{});
     const field = panes.formRow(win, 4);
     const Field = @TypeOf(state.weather);
     state.weather.draw(field.child(.{ .width = Field.natural_width }), focused and active == .weather, theme);
@@ -98,7 +98,7 @@ fn drawFronts(state: *State, win: vaxis.Window, theme: zest.DefaultTheme) void {
 pub fn drawCampaignOverlays(state: *State, win: vaxis.Window, theme: zest.DefaultTheme) void {
     state.weather.drawMenu(win, theme);
     if (!state.end_turn_confirm.isOpen()) return;
-    const question = std.fmt.bufPrint(&state.question_buf, "End turn {d}?\nStance: {s}  ·  data.Weather: {s}", .{
+    const question = std.fmt.bufPrint(&state.question_buf, "End turn {d}?\nStance: {s}  ·  Weather: {s}", .{
         state.turn,
         zest.RadioGroup(zest.Color, data.Stance).label(state.stance.value),
         zest.Select(zest.Color, data.Weather).label(state.weather.value),
@@ -203,7 +203,7 @@ fn weatherResult(state: *State, outcome: zest.SelectOutcome) ?zest.UpdateResult 
         .changed => {
             var buf: [40]u8 = undefined;
             const label = zest.Select(zest.Color, data.Weather).label(state.weather.value);
-            toast(state, .info, std.fmt.bufPrint(&buf, "data.Weather: {s}", .{label}) catch label);
+            toast(state, .info, std.fmt.bufPrint(&buf, "Weather: {s}", .{label}) catch label);
             return .redraw;
         },
     }
@@ -212,7 +212,7 @@ fn weatherResult(state: *State, outcome: zest.SelectOutcome) ?zest.UpdateResult 
 fn announceStance(state: *State) void {
     var buf: [40]u8 = undefined;
     const label = zest.RadioGroup(zest.Color, data.Stance).label(state.stance.value);
-    toast(state, .info, std.fmt.bufPrint(&buf, "data.Stance: {s}", .{label}) catch label);
+    toast(state, .info, std.fmt.bufPrint(&buf, "Stance: {s}", .{label}) catch label);
 }
 
 /// Moves each front's standing by the stance, damped by the weather,
